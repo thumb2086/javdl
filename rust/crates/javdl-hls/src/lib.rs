@@ -926,9 +926,9 @@ seg-8.ts
 
     #[test]
     fn validates_ts_segments() {
-        assert!(is_valid_ts_segment(&vec![0x47_u8; 188]));
-        assert!(!is_valid_ts_segment(&vec![0x47_u8; 187]));
-        assert!(!is_valid_ts_segment(&vec![0x00_u8; 188]));
+        assert!(is_valid_ts_segment(&[0x47_u8; 188]));
+        assert!(!is_valid_ts_segment(&[0x47_u8; 187]));
+        assert!(!is_valid_ts_segment(&[0x00_u8; 188]));
     }
 
     fn encrypt(key: &[u8; 16], iv: &[u8; 16], data: &[u8]) -> Vec<u8> {

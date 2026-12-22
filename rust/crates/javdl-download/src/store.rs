@@ -190,8 +190,8 @@ mod tests {
     #[test]
     fn removes_cached_segments() {
         let store = SegmentStore::new(test_directory("store-remove"));
-        store.write_segment(0, &vec![0x47_u8; 188]).unwrap();
-        store.write_segment(1, &vec![0x47_u8; 188]).unwrap();
+        store.write_segment(0, &[0x47_u8; 188]).unwrap();
+        store.write_segment(1, &[0x47_u8; 188]).unwrap();
         store.remove_segments(2);
         assert!(!store.segment_path(0).exists());
         assert!(!store.segment_path(1).exists());
