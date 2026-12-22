@@ -60,7 +60,7 @@
 
 - [x] `javdl mcp`（stdio）handshake 與 `tools/list` 實測。
 - [x] `javdl mcp --http`：只綁 127.0.0.1、bearer token、Origin 驗證；未授權回 401（實測）。
-- [x] 工具：`enqueue_download`、`job_status`、`list_jobs`、`cancel_job`、`fetch_subtitle`。
+- [x] 工具：`enqueue_download`、`job_status`、`list_jobs`、`cancel_job`、`fetch_subtitle`、`browse_listing`、`video_metadata`、`list_history`（共 8 個）。
 - [x] `javdl download`、`browse`、`subtitle` 子命令。
 - [x] 已註冊到 OpenCode 的 MCP 設定並實際呼叫成功。
 
