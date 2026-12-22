@@ -31,6 +31,16 @@
 
 量測方式：Rust 端用 `std::time::Instant` 與 `cargo bench`；UI 用 WebView 的 Performance API。數字一律實測，不用估算。
 
+## 實測（2026-12-22，Windows 11）
+
+| 項目 | 結果 | 方法 |
+|---|---|---|
+| `javdl --version` | 首次 422 ms、之後約 10 ms | 5 次 `Measure-Command`（release 建置） |
+| 1,000 張影片卡片渲染 | 平均 74.8 ms（60.3／89.5／74.5） | headless Chrome，`performance.now()` 到強制版面計算 |
+| 同時 8 部下載記憶體 | 未量測 | 需要真實來源與穩定網路 |
+
+FetchJAV 的對照數據尚未量測（需要先跑原版並記錄）。
+
 ## 下一步
 
 1. 補齊站點 adapter（HanimeTV、TnaFlix、91Porn、JavDB）：HanimeTV、TnaFlix、JavDB 完成，91Porn 進行中。

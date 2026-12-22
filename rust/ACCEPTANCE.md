@@ -82,7 +82,9 @@
 
 - [x] 原生執行檔，無 Python 直譯器／PyInstaller 解壓。
 - [x] 下載在背景 async task，UI 只收進度。
-- [ ] 冷啟動時間、1000 筆列表渲染、8 部並行下載記憶體的前後對比數據（`rust/PERFORMANCE.md`）。
+- [x] 冷啟動：`javdl --version` 首次 422 ms（含載入 13.6 MB 執行檔），之後約 10 ms（5 次平均 92 ms）。
+- [x] 1000 筆列表渲染：平均 74.8 ms（60.3／89.5／74.5，headless Chrome）。
+- [ ] 同時 8 部影片的記憶體用量（尚未量測）。
 
 ## J. Cloudflare（2026-12-22 實測）
 
