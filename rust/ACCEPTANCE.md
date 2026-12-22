@@ -41,7 +41,8 @@
 - [x] 封面走本機代理（帶 Referer）。
 - [x] 標籤側欄（JableTV 111 個標籤）。
 - [x] 分頁規則（各站 `page_url`）。
-- [ ] MissAV／JableTV／SupJav 在沒有 cf_clearance 時仍可瀏覽（Cloudflare 限制，非程式可解；App 提供登入擷取）。
+- [x] MissAV、JableTV 在沒有 cf_clearance 時可瀏覽（2026-12-22 修正 client 設定後實測：JableTV 列表 24 部、MissAV 影片頁可下載）。
+- [ ] SupJav 仍回 403（待查）。
 
 ## E. 桌面 App
 
@@ -88,7 +89,12 @@
 
 ## J. Cloudflare（2026-12-22 實測）
 
-- [x] 已查清原因：`curl_cffi(impersonate='chrome')` 對 MissAV 回 200，`cloudscraper` 403，`wreq` 403。
-- [x] JA4 比較：wreq 與 curl_cffi 的 JA4 相同（`t13d1516h2_8daaf6152771_d8a2da3f94cd`），HTTP/2 指紋相同；差異在 ClientHello 的**擴充套件順序**（JA3）。
-- [x] App 提供 WebView 登入視窗擷取 `cf_clearance`（與 UA 配對）。
-- [ ] 無需 clearance 的自動通過（需要修正 BoringSSL 擴充順序，或改用 curl-impersonate）。
+- [x] 已查清原因：`curl_cffi(impersonate='chrome')` 對 MissAV 回 200，`cloudscraper` 403。
+- [x] JA4 比較：wreq 與 curl_cffi 的 JA4 相同（`t13d1516h2_8daaf6152771_d8a2da3f94cd`），HTTP/2 指紋相同。
+- [x] 真正的差異是 client 設定，已修正：
+  - 沒有啟用壓縮 feature，Chrome 必送的 `Accept-Encoding` 缺失。
+  - wreq 預設**不跟隨重導向**（`Policy::none()`）。
+  - CLI 在沒有環境變數時用了 `Profile::default()`（Chrome 100），不是 Chrome 147。
+- [x] 修正後 MissAV 影片頁可下載、JableTV 列表可瀏覽（無 cf_clearance）。
+- [ ] SupJav 仍 403。
+- [x] App 仍提供 WebView 登入視窗擷取 `cf_clearance`（與 UA 配對）作為後備。

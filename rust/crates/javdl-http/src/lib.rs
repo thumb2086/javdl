@@ -155,7 +155,9 @@ impl HttpClient {
         let emulation = Emulation::builder().profile(options.profile).build();
         let mut builder = wreq::Client::builder()
             .cookie_provider(jar.clone())
-            .emulation(emulation);
+            .emulation(emulation)
+            // wreq 預設「不跟隨重導向」，瀏覽器行為要明確設定。
+            .redirect(wreq::redirect::Policy::limited(10));
         if let Some(user_agent) = options.user_agent {
             builder = builder.user_agent(user_agent);
         }

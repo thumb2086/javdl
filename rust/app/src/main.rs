@@ -180,7 +180,7 @@ fn build_client() -> Result<HttpClient> {
         profile: std::env::var("JAVDL_EMULATION")
             .ok()
             .and_then(|name| javdl_http::profile_from_name(&name))
-            .unwrap_or_default(),
+            .unwrap_or(ClientOptions::default().profile),
         ..ClientOptions::default()
     })?;
     for (host, override_) in &config.cf_overrides {
