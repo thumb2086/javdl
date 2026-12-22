@@ -61,6 +61,7 @@ impl PreviewServer {
         });
         let router = Router::new()
             .route("/hls/{token}", get(proxy))
+            .layer(axum::middleware::from_fn(cors))
             .with_state(PreviewState {
                 inner: Arc::clone(&inner),
             });
@@ -100,6 +101,25 @@ fn proxy_url(port: u16, token: &str, target: &Url) -> String {
 }
 
 // ── 請求處理 ───────────────────────────────────────────────────
+
+/// 代理要能從 `tauri://localhost`（或 dev 的 http://localhost）被 hls.js 讀取，
+/// 所以每個回應都加上 CORS。端點本身仍受 token 與 loopback 綁定保護。
+async fn cors(request: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    let mut response = if request.method() == axum::http::Method::OPTIONS {
+        Response::new(Body::empty())
+    } else {
+        next.run(request).await
+    };
+    let headers = response.headers_mut();
+    headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+    headers.insert(header::ACCESS_CONTROL_ALLOW_METHODS, HeaderValue::from_static("GET, OPTIONS"));
+    headers.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, HeaderValue::from_static("*"));
+    headers.insert(
+        header::ACCESS_CONTROL_EXPOSE_HEADERS,
+        HeaderValue::from_static("Content-Length, Content-Range, Accept-Ranges"),
+    );
+    response
+}
 
 async fn proxy(
     State(state): State<PreviewState>,
