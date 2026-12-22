@@ -30,3 +30,5 @@
 - Rust 以 crate 分層，但每個 crate 都對應上表的一個原版模組。
 - 名稱不同（例如 `jobs.rs` 對 `download_manager.py`）只是習慣差異，功能範圍相同。
 - 新增的 MCP（`javdl-mcp`）原版沒有，是額外介面層。
+- 2026-12-22 起 repo 內不再保留 Python 原始碼（全部原生 Rust）：對照用的 FetchJAV Python 已封存於
+  `C:\Users\CPXru\Desktop\thumb\Archive\fetchjav-python-reference-20261222`，git 歷史與上游 repo 也仍有完整內容。

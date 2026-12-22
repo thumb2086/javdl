@@ -1,2 +1,3 @@
-# FetchJAV 的 Python 原始碼只作為移植對照保留，不計入 GitHub 語言統計。
+# 專案已完全 Rust 化；若日後再放入 FetchJAV 上游原始碼作對照，
+# 也不要計入 GitHub 語言統計。
 *.py linguist-documentation
