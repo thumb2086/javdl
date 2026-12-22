@@ -44,6 +44,8 @@ pub struct JobSnapshot {
     pub completed: usize,
     pub total: usize,
     pub bytes: u64,
+    /// 目前速度（bytes/秒）；沒有在跑時為 0。
+    pub speed_bps: f64,
     pub output: Option<String>,
     pub error: Option<String>,
 }
@@ -78,7 +80,7 @@ struct Inner {
     history: Option<History>,
     limits: JobLimits,
     /// 限制同時執行的下載工作數。
-    permits: Arc<Semaphore>,
+    permits: std::sync::RwLock<Arc<Semaphore>>,
     /// 跨工作共用的分段名額。
     segment_permits: Arc<Semaphore>,
     jobs: Mutex<HashMap<String, JobSnapshot>>,
@@ -124,7 +126,9 @@ impl JobManager {
                 output_root: output_root.into(),
                 history,
                 limits,
-                permits: Arc::new(Semaphore::new(limits.concurrent_jobs.max(1))),
+                permits: std::sync::RwLock::new(Arc::new(Semaphore::new(
+                    limits.concurrent_jobs.max(1),
+                ))),
                 segment_permits: Arc::new(Semaphore::new(limits.global_segments.max(1))),
                 jobs: Mutex::new(HashMap::new()),
                 cancels: Mutex::new(HashMap::new()),
@@ -161,6 +165,7 @@ impl JobManager {
                     completed: 0,
                     total: 0,
                     bytes: 0,
+                    speed_bps: 0.0,
                     output: None,
                     error: None,
                 },
@@ -182,7 +187,14 @@ impl JobManager {
         let output_root = self.inner.output_root.clone();
         tokio::spawn(async move {
             // 等執行名額；等待期間維持 Queued，避免一次跑太多下載把機器拖慢。
-            let Ok(_permit) = inner.permits.acquire().await else {
+            let permits = {
+                let guard = inner
+                    .permits
+                    .read()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                Arc::clone(&guard)
+            };
+            let Ok(_permit) = permits.acquire().await else {
                 return;
             };
             {
@@ -199,6 +211,7 @@ impl JobManager {
                 let mut jobs = lock(&progress_inner.jobs);
                 if let Some(job) = jobs.get_mut(&progress_id) {
                     job.completed = progress.completed;
+                    job.speed_bps = progress.bytes_per_second;
                     job.total = progress.total;
                 }
             };
@@ -243,6 +256,7 @@ impl JobManager {
                         }
                     }
                 }
+                job.speed_bps = 0.0;
                 if let Some(history) = &inner.history {
                     let entry = HistoryEntry::new(
                         task_id.clone(),
@@ -289,6 +303,7 @@ impl JobManager {
                         completed: 0,
                         total: 0,
                         bytes: 0,
+                        speed_bps: 0.0,
                         output: None,
                         error: None,
                     },
@@ -394,6 +409,17 @@ impl JobManager {
         }
         self.persist_queue();
         finished.len()
+    }
+
+    /// 調整同時執行的下載工作數（1–32；之後開始的工作立即套用）。
+    pub fn set_concurrent_jobs(&self, concurrent: usize) {
+        let concurrent = concurrent.clamp(1, 32);
+        let mut guard = self
+            .inner
+            .permits
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *guard = Arc::new(Semaphore::new(concurrent));
     }
 
     fn persist_queue(&self) {

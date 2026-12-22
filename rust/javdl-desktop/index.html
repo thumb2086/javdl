@@ -170,7 +170,12 @@
         <section class="card">
           <div class="list-header">
             <h2>書籤</h2>
-            <span id="bookmark-count" class="muted"></span>
+            <div class="queue-actions">
+              <button id="bookmarks-export" type="button" class="ghost">匯出</button>
+              <button id="bookmarks-import" type="button" class="ghost">匯入</button>
+              <input id="bookmarks-import-file" type="file" accept="application/json,.json" hidden />
+              <span id="bookmark-count" class="muted"></span>
+            </div>
           </div>
           <div id="bookmarks" class="jobs">
             <p class="empty">還沒有書籤。</p>
@@ -306,6 +311,10 @@
               <input id="settings-workers" type="number" min="1" max="16" />
             </label>
             <label class="field">
+              <span>同時下載數</span>
+              <input id="settings-concurrent" type="number" min="1" max="32" />
+            </label>
+            <label class="field">
               <span>預設畫質</span>
               <select id="settings-quality">
                 <option value="highest">最高</option>
@@ -372,6 +381,19 @@
             <button id="update-install" type="button" class="primary" disabled>安裝並重新啟動</button>
             <span id="update-message" class="message"></span>
           </div>
+
+          <h3 class="subheading">關於</h3>
+          <p class="hint">
+            JAV Downloader <span id="about-version" class="muted">v…</span> ·
+            Rust 重寫自 FetchJAV（Apache-2.0）
+          </p>
+          <p class="hint">
+            <a href="https://github.com/thumb2086/javdl" target="_blank" rel="noopener">GitHub</a>
+            ·
+            <a href="https://thumb2086.github.io/javdl/" target="_blank" rel="noopener">官方網站</a>
+            ·
+            <a href="https://www.npmjs.com/package/@thumb2087/javdl" target="_blank" rel="noopener">npm</a>
+          </p>
         </section>
       </section>
     </main>

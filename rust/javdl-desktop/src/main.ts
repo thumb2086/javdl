@@ -17,6 +17,7 @@ interface JobSnapshot {
   completed: number;
   total: number;
   bytes: number;
+  speed_bps: number;
   output: string | null;
   error: string | null;
 }
@@ -56,6 +57,7 @@ const watchMessage = document.querySelector<HTMLElement>("#watch-message")!;
 const watchTargets = document.querySelector<HTMLElement>("#watch-targets")!;
 const settingsOutput = document.querySelector<HTMLInputElement>("#settings-output")!;
 const settingsWorkers = document.querySelector<HTMLInputElement>("#settings-workers")!;
+const settingsConcurrent = document.querySelector<HTMLInputElement>("#settings-concurrent")!;
 const settingsQuality = document.querySelector<HTMLSelectElement>("#settings-quality")!;
 const settingsProxy = document.querySelector<HTMLInputElement>("#settings-proxy")!;
 const settingsSpeed = document.querySelector<HTMLInputElement>("#settings-speed")!;
@@ -78,6 +80,7 @@ interface CfOverride {
 interface SettingsView {
   output_root: string;
   workers: number;
+  concurrent_jobs: number;
   quality: string;
   proxy: string | null;
   update_endpoint: string | null;
@@ -315,9 +318,12 @@ function renderJob(job: JobSnapshot): HTMLElement {
   const meta = document.createElement("p");
   meta.className = "meta";
   const parts = [
-    job.total > 0 ? `${job.completed}/${job.total} 分段` : "準備中",
+    job.total > 0 ? `${job.completed}/${job.total} 分段（${percent}%）` : "準備中",
     `${(job.bytes / 1024 / 1024).toFixed(1)} MB`,
   ];
+  if (job.state === "running" && job.speed_bps > 0) {
+    parts.push(`${(job.speed_bps / 1024 / 1024).toFixed(2)} MB/s`);
+  }
   if (job.output) {
     parts.push(job.output);
   }
@@ -420,6 +426,7 @@ function applySettings(settings: SettingsView): void {
   qualitySelect.value = settings.quality;
   settingsOutput.value = settings.output_root;
   settingsWorkers.value = String(settings.workers);
+  settingsConcurrent.value = String(settings.concurrent_jobs);
   settingsQuality.value = settings.quality;
   settingsProxy.value = settings.proxy ?? "";
   settingsSpeed.value = String(settings.speed_limit_kbps);
@@ -484,6 +491,7 @@ settingsSave.addEventListener("click", async () => {
       settings: {
         output_root: settingsOutput.value,
         workers: Number(settingsWorkers.value) || 4,
+        concurrentJobs: Number(settingsConcurrent.value) || 2,
         quality: settingsQuality.value,
         proxy: settingsProxy.value,
         speedLimitKbps: Number(settingsSpeed.value) || 0,
@@ -1253,6 +1261,58 @@ async function refreshBookmarks(): Promise<void> {
 
 void refreshBookmarks();
 
+// ── 書籤匯出／匯入（JSON） ────────────────────────────────────
+
+const bookmarksExport = document.querySelector<HTMLButtonElement>("#bookmarks-export")!;
+const bookmarksImport = document.querySelector<HTMLButtonElement>("#bookmarks-import")!;
+const bookmarksImportFile = document.querySelector<HTMLInputElement>("#bookmarks-import-file")!;
+
+bookmarksExport.addEventListener("click", async () => {
+  try {
+    const items = await invoke<Bookmark[]>("list_bookmarks");
+    const blob = new Blob([JSON.stringify(items, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "javdl-bookmarks.json";
+    link.click();
+    URL.revokeObjectURL(url);
+    formMessage.textContent = `已匯出 ${items.length} 筆書籤`;
+  } catch (error) {
+    formMessage.textContent = String(error);
+  }
+});
+
+bookmarksImport.addEventListener("click", () => bookmarksImportFile.click());
+
+bookmarksImportFile.addEventListener("change", async () => {
+  const file = bookmarksImportFile.files?.[0];
+  if (!file) {
+    return;
+  }
+  try {
+    const items = JSON.parse(await file.text()) as Bookmark[];
+    let added = 0;
+    for (const item of items) {
+      if (!item?.url) {
+        continue;
+      }
+      await invoke<boolean>("add_bookmark", {
+        url: item.url,
+        title: item.title ?? item.url,
+        cover: item.cover ?? null,
+      });
+      added += 1;
+    }
+    formMessage.textContent = `已匯入 ${added} 筆書籤`;
+    await refreshBookmarks();
+  } catch (error) {
+    formMessage.textContent = `匯入失敗: ${String(error)}`;
+  } finally {
+    bookmarksImportFile.value = "";
+  }
+});
+
 // ── 自動更新 ─────────────────────────────────────────────────
 
 const updateEndpoint = document.querySelector<HTMLInputElement>("#update-endpoint")!;
@@ -1405,6 +1465,10 @@ previewPlayer.addEventListener("error", () => {
 const appVersion = document.querySelector<HTMLElement>("#app-version")!;
 void getVersion().then((version) => {
   appVersion.textContent = `v${version}`;
+  const aboutVersion = document.querySelector<HTMLElement>("#about-version");
+  if (aboutVersion) {
+    aboutVersion.textContent = `v${version}`;
+  }
 });
 
 // ── 剪貼簿監聽 ────────────────────────────────────────────────

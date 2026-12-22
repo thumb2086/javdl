@@ -37,6 +37,7 @@ struct CfOverrideView {
 struct SettingsView {
     output_root: String,
     workers: usize,
+    concurrent_jobs: usize,
     quality: String,
     proxy: Option<String>,
     update_endpoint: Option<String>,
@@ -48,6 +49,7 @@ fn settings_view(config: &AppConfig) -> SettingsView {
     SettingsView {
         output_root: config.output_root.display().to_string(),
         workers: config.workers,
+        concurrent_jobs: config.concurrent_jobs,
         quality: config.quality.clone(),
         proxy: config.proxy.clone(),
         update_endpoint: config.update_endpoint.clone(),
@@ -68,6 +70,7 @@ fn settings_view(config: &AppConfig) -> SettingsView {
 struct SettingsUpdate {
     output_root: String,
     workers: usize,
+    concurrent_jobs: Option<usize>,
     quality: String,
     proxy: String,
     speed_limit_kbps: u64,
@@ -83,6 +86,9 @@ fn save_settings(
         config.output_root = PathBuf::from(settings.output_root.trim());
     }
     config.workers = settings.workers;
+    if let Some(concurrent_jobs) = settings.concurrent_jobs {
+        config.concurrent_jobs = concurrent_jobs;
+    }
     config.quality = settings.quality;
     config.speed_limit_kbps = settings.speed_limit_kbps;
     let proxy = settings.proxy.trim();
@@ -95,6 +101,8 @@ fn save_settings(
     config
         .save(&javdl_config::config_path())
         .map_err(|error| error.to_string())?;
+    // 同時下載數立即套用到之後開始的工作。
+    state.jobs.set_concurrent_jobs(config.concurrent_jobs);
     Ok(settings_view(&config))
 }
 
@@ -804,6 +812,7 @@ pub fn run() {
                     javdl_config::config_path().with_file_name("history.jsonl"),
                 )),
                 javdl_service::jobs::JobLimits {
+                    concurrent_jobs: config.concurrent_jobs,
                     speed_limit_bps: config.speed_limit_kbps.saturating_mul(1024),
                     ..Default::default()
                 },

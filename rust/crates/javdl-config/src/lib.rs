@@ -25,6 +25,8 @@ pub struct AppConfig {
     pub output_root: PathBuf,
     /// 同時下載的分段數。
     pub workers: usize,
+    /// 同時執行的下載工作數（1–32）。
+    pub concurrent_jobs: usize,
     /// 預設畫質偏好。
     pub quality: String,
     /// 代理網址；`None` 表示直連。
@@ -46,6 +48,7 @@ impl Default for AppConfig {
             version: CONFIG_VERSION,
             output_root: default_output_root(),
             workers: 4,
+            concurrent_jobs: 2,
             quality: "highest".to_owned(),
             proxy: None,
             cf_overrides: BTreeMap::new(),
@@ -128,6 +131,7 @@ impl AppConfig {
     pub fn normalized(mut self) -> Self {
         self.version = CONFIG_VERSION;
         self.workers = self.workers.clamp(1, 16);
+        self.concurrent_jobs = self.concurrent_jobs.clamp(1, 32);
         self.speed_limit_kbps = self.speed_limit_kbps.min(1_000_000);
         if !QUALITY_VALUES.contains(&self.quality.as_str()) {
             self.quality = "highest".to_owned();
