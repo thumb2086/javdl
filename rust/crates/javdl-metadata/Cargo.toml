@@ -9,5 +9,6 @@ description = "影片 metadata：演員、片商、標籤與發行日期"
 [dependencies]
 html-escape = "0.3"
 javdl-core = { path = "../javdl-core" }
+javdl-http = { path = "../javdl-http" }
 scraper = "0.29"
 url = "2"
