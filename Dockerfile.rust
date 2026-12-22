@@ -17,4 +17,5 @@ RUN apt-get update \
 COPY --from=builder /src/target/release/javdl /usr/local/bin/javdl
 WORKDIR /download
 ENTRYPOINT ["javdl"]
-CMD ["--help"]
+# 預設跑批次模式：URLS／URL／URLS_FILE 環境變數（對照原版 docker_cli.py）。
+CMD ["batch", "--output", "/downloads"]

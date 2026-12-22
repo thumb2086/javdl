@@ -25,8 +25,8 @@ struct Cli {
 enum Command {
     /// 下載影片頁或 HLS 播放清單（m3u8 網址）
     Download {
-        /// 影片頁或播放清單網址
-        url: String,
+        /// 影片頁或播放清單網址（--random 時可省略）
+        url: Option<String>,
         /// 輸出資料夾
         #[arg(short, long)]
         output: PathBuf,
@@ -39,6 +39,9 @@ enum Command {
         /// 畫質偏好：highest、lowest、1080、720、480、360
         #[arg(long, default_value = "highest")]
         quality: String,
+        /// 隨機下載一部推薦影片（JableTV 最新上架）
+        #[arg(long)]
+        random: bool,
     },
     /// 列出站點列表頁的影片
     Browse {
@@ -88,6 +91,18 @@ enum Command {
         #[arg(short, long)]
         output: Option<PathBuf>,
     },
+    /// 批次下載（Docker／NAS）：從 URLS、URL 或 URLS_FILE 環境變數讀取網址
+    Batch {
+        /// 輸出資料夾
+        #[arg(short, long, default_value = "./download")]
+        output: PathBuf,
+        /// 畫質偏好：highest、lowest、1080、720、480、360
+        #[arg(long, default_value = "highest")]
+        quality: String,
+        /// 同時下載的分段數
+        #[arg(long, default_value_t = 4)]
+        workers: usize,
+    },
     /// 啟動本機服務 API（GUI／CLI／MCP 共用的下載狀態來源）
     Serve {
         /// 連接埠（只綁 127.0.0.1）
@@ -122,6 +137,7 @@ enum Command {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    javdl_core::crashlog::install();
     let cli = Cli::parse();
     match cli.command {
         Command::Download {
@@ -130,7 +146,8 @@ async fn main() -> Result<()> {
             name,
             workers,
             quality,
-        } => download_command(url, output, name, workers, quality).await,
+            random,
+        } => download_command(url, output, name, workers, quality, random, None).await,
         Command::Browse { url, page } => browse_command(url, page).await,
         Command::Subtitle {
             query,
@@ -158,6 +175,11 @@ async fn main() -> Result<()> {
             output,
             token,
         } => serve_command(output, port, token).await,
+        Command::Batch {
+            output,
+            quality,
+            workers,
+        } => batch_command(output, quality, workers).await,
         Command::Mcp {
             output,
             http,
@@ -189,23 +211,36 @@ async fn main() -> Result<()> {
 }
 
 async fn download_command(
-    raw_url: String,
+    raw_url: Option<String>,
     output: PathBuf,
     name: Option<String>,
     workers: usize,
     quality: String,
+    random: bool,
+    shared_cancel: Option<Arc<AtomicBool>>,
 ) -> Result<()> {
-    let url = Url::parse(&raw_url).with_context(|| format!("網址無效: {raw_url}"))?;
     let client = build_client()?;
+    let raw_url = match (raw_url, random) {
+        (Some(raw_url), _) => raw_url,
+        (None, true) => random_listing_url(&client).await?,
+        (None, false) => return Err(anyhow!("請提供網址，或使用 --random")),
+    };
+    let url = Url::parse(&raw_url).with_context(|| format!("網址無效: {raw_url}"))?;
 
-    let cancel = Arc::new(AtomicBool::new(false));
-    let cancel_flag = cancel.clone();
-    tokio::spawn(async move {
-        if tokio::signal::ctrl_c().await.is_ok() {
-            eprintln!("\n收到取消，等目前分段結束…");
-            cancel_flag.store(true, Ordering::Relaxed);
+    let cancel = match shared_cancel {
+        Some(flag) => flag,
+        None => {
+            let cancel = Arc::new(AtomicBool::new(false));
+            let cancel_flag = cancel.clone();
+            tokio::spawn(async move {
+                if tokio::signal::ctrl_c().await.is_ok() {
+                    eprintln!("\n收到取消，等目前分段結束…");
+                    cancel_flag.store(true, Ordering::Relaxed);
+                }
+            });
+            cancel
         }
-    });
+    };
 
     let request = DownloadRequest {
         url,
@@ -239,6 +274,91 @@ fn print_progress(progress: Progress) {
         progress.total,
         progress.bytes_per_second / 1024.0 / 1024.0
     );
+}
+
+/// 隨機挑一部 JableTV 最新上架的影片（對照原版 `--random`）。
+async fn random_listing_url(client: &HttpClient) -> Result<String> {
+    let url = Url::parse("https://jable.tv/latest-updates/")?;
+    let result = javdl_service::browse::browse(client, &url).await?;
+    if result.items.is_empty() {
+        return Err(anyhow!("列表頁沒有影片"));
+    }
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.subsec_nanos() as usize)
+        .unwrap_or(0);
+    let item = &result.items[nanos % result.items.len()];
+    println!("隨機選擇: {}", item.title);
+    Ok(item.url.to_string())
+}
+
+/// 批次下載：網址來源為 `URLS`、`URL` 或 `URLS_FILE`（每行一個）。
+async fn batch_command(output: PathBuf, quality: String, workers: usize) -> Result<()> {
+    let mut urls: Vec<String> = Vec::new();
+    for variable in ["URLS", "URL"] {
+        if let Ok(value) = std::env::var(variable) {
+            urls.extend(value.split_whitespace().map(str::to_owned));
+        }
+    }
+    if let Ok(path) = std::env::var("URLS_FILE") {
+        let text =
+            std::fs::read_to_string(&path).with_context(|| format!("讀取網址檔失敗: {path}"))?;
+        urls.extend(
+            text.lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty() && !line.starts_with('#'))
+                .map(str::to_owned),
+        );
+    }
+    let mut seen = std::collections::HashSet::new();
+    urls.retain(|url| seen.insert(url.clone()));
+    if urls.is_empty() {
+        return Err(anyhow!("沒有網址：請設定 URLS、URL 或 URLS_FILE"));
+    }
+
+    let cancel = Arc::new(AtomicBool::new(false));
+    let cancel_flag = cancel.clone();
+    tokio::spawn(async move {
+        if tokio::signal::ctrl_c().await.is_ok() {
+            eprintln!("\n收到中斷，會在目前分段結束後停止");
+            cancel_flag.store(true, Ordering::Relaxed);
+        }
+    });
+
+    let mut succeeded = 0;
+    let mut failed: Vec<String> = Vec::new();
+    for url in &urls {
+        if cancel.load(Ordering::Relaxed) {
+            println!("已中斷，剩下的網址未處理");
+            break;
+        }
+        println!("下載 {url}");
+        match download_command(
+            Some(url.clone()),
+            output.clone(),
+            None,
+            workers,
+            quality.clone(),
+            false,
+            Some(cancel.clone()),
+        )
+        .await
+        {
+            Ok(()) => succeeded += 1,
+            Err(error) => {
+                eprintln!("失敗 {url}: {error:#}");
+                failed.push(url.clone());
+            }
+        }
+    }
+    println!("總結：成功 {succeeded}，失敗 {}", failed.len());
+    for url in &failed {
+        println!("  失敗: {url}");
+    }
+    if !failed.is_empty() {
+        std::process::exit(1);
+    }
+    Ok(())
 }
 
 async fn serve_command(output: PathBuf, port: u16, token: Option<String>) -> Result<()> {
