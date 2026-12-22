@@ -47,6 +47,6 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: "JAV Downloader ${{ github.ref_name }}"
           releaseBody: "Windows 安裝包（NSIS／MSI）。"
-          releaseDraft: true
+          releaseDraft: false
           prerelease: false
           includeUpdaterJson: true
