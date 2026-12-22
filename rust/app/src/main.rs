@@ -407,8 +407,13 @@ fn build_client() -> Result<HttpClient> {
             javdl_config::AppConfig::default()
         })
         .normalized();
+    let proxy = match config.proxy_mode.as_str() {
+        "system" => javdl_http::system_proxy(),
+        "direct" => None,
+        _ => config.proxy.clone(),
+    };
     let client = HttpClient::new(ClientOptions {
-        proxy: config.proxy.clone(),
+        proxy,
         profile: std::env::var("JAVDL_EMULATION")
             .ok()
             .and_then(|name| javdl_http::profile_from_name(&name))

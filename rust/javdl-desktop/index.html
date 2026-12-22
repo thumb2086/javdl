@@ -330,6 +330,14 @@
               <input id="settings-proxy" type="text" placeholder="http://127.0.0.1:7890 或 socks5h://..." />
             </label>
             <label class="field">
+              <span>代理模式</span>
+              <select id="settings-proxy-mode">
+                <option value="manual">手動</option>
+                <option value="system">Windows 系統代理</option>
+                <option value="direct">直連</option>
+              </select>
+            </label>
+            <label class="field">
               <span>速度上限 KB/s（0=不限）</span>
               <input id="settings-speed" type="number" min="0" step="64" />
             </label>

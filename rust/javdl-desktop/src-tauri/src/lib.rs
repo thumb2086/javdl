@@ -40,6 +40,7 @@ struct SettingsView {
     concurrent_jobs: usize,
     quality: String,
     proxy: Option<String>,
+    proxy_mode: String,
     update_endpoint: Option<String>,
     speed_limit_kbps: u64,
     cf_overrides: Vec<CfOverrideView>,
@@ -52,6 +53,7 @@ fn settings_view(config: &AppConfig) -> SettingsView {
         concurrent_jobs: config.concurrent_jobs,
         quality: config.quality.clone(),
         proxy: config.proxy.clone(),
+        proxy_mode: config.proxy_mode.clone(),
         update_endpoint: config.update_endpoint.clone(),
         speed_limit_kbps: config.speed_limit_kbps,
         cf_overrides: config
@@ -73,6 +75,7 @@ struct SettingsUpdate {
     concurrent_jobs: Option<usize>,
     quality: String,
     proxy: String,
+    proxy_mode: Option<String>,
     speed_limit_kbps: u64,
 }
 
@@ -97,6 +100,9 @@ fn save_settings(
     } else {
         Some(proxy.to_owned())
     };
+    if let Some(mode) = settings.proxy_mode {
+        config.proxy_mode = mode;
+    }
     *config = config.clone().normalized();
     config
         .save(&javdl_config::config_path())
@@ -790,8 +796,13 @@ pub fn run() {
                     AppConfig::default()
                 })
                 .normalized();
+            let proxy = match config.proxy_mode.as_str() {
+                "system" => javdl_http::system_proxy(),
+                "direct" => None,
+                _ => config.proxy.clone(),
+            };
             let client = HttpClient::new(ClientOptions {
-                proxy: config.proxy.clone(),
+                proxy,
                 ..ClientOptions::default()
             })
             .map_err(|error| format!("建立 HTTP client 失敗: {error}"))?;

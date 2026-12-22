@@ -60,6 +60,7 @@ const settingsWorkers = document.querySelector<HTMLInputElement>("#settings-work
 const settingsConcurrent = document.querySelector<HTMLInputElement>("#settings-concurrent")!;
 const settingsQuality = document.querySelector<HTMLSelectElement>("#settings-quality")!;
 const settingsProxy = document.querySelector<HTMLInputElement>("#settings-proxy")!;
+const settingsProxyMode = document.querySelector<HTMLSelectElement>("#settings-proxy-mode")!;
 const settingsSpeed = document.querySelector<HTMLInputElement>("#settings-speed")!;
 const settingsSave = document.querySelector<HTMLButtonElement>("#settings-save")!;
 const settingsMessage = document.querySelector<HTMLElement>("#settings-message")!;
@@ -83,6 +84,7 @@ interface SettingsView {
   concurrent_jobs: number;
   quality: string;
   proxy: string | null;
+  proxy_mode: string;
   update_endpoint: string | null;
   speed_limit_kbps: number;
   cf_overrides: CfOverride[];
@@ -429,6 +431,7 @@ function applySettings(settings: SettingsView): void {
   settingsConcurrent.value = String(settings.concurrent_jobs);
   settingsQuality.value = settings.quality;
   settingsProxy.value = settings.proxy ?? "";
+  settingsProxyMode.value = settings.proxy_mode;
   settingsSpeed.value = String(settings.speed_limit_kbps);
   updateEndpoint.value = settings.update_endpoint ?? "";
   renderCfOverrides(settings.cf_overrides);
@@ -494,6 +497,7 @@ settingsSave.addEventListener("click", async () => {
         concurrentJobs: Number(settingsConcurrent.value) || 2,
         quality: settingsQuality.value,
         proxy: settingsProxy.value,
+        proxyMode: settingsProxyMode.value,
         speedLimitKbps: Number(settingsSpeed.value) || 0,
       },
     });

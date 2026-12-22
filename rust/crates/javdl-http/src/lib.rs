@@ -27,6 +27,81 @@ pub const PORT_STATE: &str = "wreq client、代理、Cookie 覆寫、分段下�
 /// 請求必須使用同一個字串。
 pub const CHROME_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36";
 
+// ── Windows 系統代理 ─────────────────────────────────────────
+
+/// 讀取 Windows 系統代理（WinINet 設定）。
+///
+/// 只支援固定代理；PAC（AutoConfigURL）需要執行腳本，無法直接轉成代理網址，會回傳 `None`。
+/// 非 Windows 平台一律回傳 `None`。
+pub fn system_proxy() -> Option<String> {
+    #[cfg(windows)]
+    {
+        fn query(name: &str) -> Option<String> {
+            let output = std::process::Command::new("reg")
+                .args([
+                    "query",
+                    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings",
+                    "/v",
+                    name,
+                ])
+                .output()
+                .ok()?;
+            if !output.status.success() {
+                return None;
+            }
+            let text = String::from_utf8_lossy(&output.stdout).into_owned();
+            text.lines()
+                .find(|line| line.trim_start().starts_with(name))
+                .and_then(|line| line.split_whitespace().last().map(str::to_owned))
+        }
+
+        let enabled = query("ProxyEnable")
+            .map(|value| value.trim().eq_ignore_ascii_case("0x1") || value.trim() == "1")
+            .unwrap_or(false);
+        if !enabled {
+            return None;
+        }
+        parse_proxy_server(&query("ProxyServer")?)
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+/// 把 WinINet 的 `ProxyServer` 值轉成代理網址。
+///
+/// 形式可能是 `host:port`，或 `http=host:port;https=host:port;socks=host:port`。
+pub fn parse_proxy_server(value: &str) -> Option<String> {
+    let value = value.trim();
+    if value.is_empty() {
+        return None;
+    }
+    if !value.contains('=') {
+        return Some(format!("http://{value}"));
+    }
+    let mut http = None;
+    let mut socks = None;
+    for entry in value.split(';') {
+        let Some((scheme, address)) = entry.split_once('=') else {
+            continue;
+        };
+        let address = address.trim();
+        if address.is_empty() {
+            continue;
+        }
+        match scheme.trim().to_ascii_lowercase().as_str() {
+            "http" | "https" => {
+                http.get_or_insert(address.to_owned());
+            }
+            "socks" => socks = Some(address.to_owned()),
+            _ => {}
+        }
+    }
+    http.map(|address| format!("http://{address}"))
+        .or_else(|| socks.map(|address| format!("socks5h://{address}")))
+}
+
 /// 由名稱取得瀏覽器指紋 profile（診斷用；未知名稱回 `None`）。
 pub fn profile_from_name(name: &str) -> Option<Profile> {
     Some(match name.trim().to_ascii_lowercase().as_str() {
@@ -494,5 +569,22 @@ mod tests {
             })
         );
         assert_eq!(parse_content_range("garbage"), None);
+    }
+
+    #[test]
+    fn parses_windows_proxy_server_values() {
+        assert_eq!(
+            parse_proxy_server("127.0.0.1:7890").as_deref(),
+            Some("http://127.0.0.1:7890")
+        );
+        assert_eq!(
+            parse_proxy_server("http=127.0.0.1:7890;https=127.0.0.1:7890").as_deref(),
+            Some("http://127.0.0.1:7890")
+        );
+        assert_eq!(
+            parse_proxy_server("socks=127.0.0.1:1080").as_deref(),
+            Some("socks5h://127.0.0.1:1080")
+        );
+        assert_eq!(parse_proxy_server("  "), None);
     }
 }

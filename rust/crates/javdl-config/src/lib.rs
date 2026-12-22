@@ -31,6 +31,8 @@ pub struct AppConfig {
     pub quality: String,
     /// 代理網址；`None` 表示直連。
     pub proxy: Option<String>,
+    /// 代理模式：`manual`（用 `proxy`）、`system`（Windows 系統代理）或 `direct`。
+    pub proxy_mode: String,
     /// 每個 host 的 Cloudflare clearance 覆寫。
     pub cf_overrides: BTreeMap<String, CfOverride>,
     /// 自動更新的檢查位址（GitHub Releases 的 `latest.json`）。
@@ -51,6 +53,7 @@ impl Default for AppConfig {
             concurrent_jobs: 2,
             quality: "highest".to_owned(),
             proxy: None,
+            proxy_mode: "manual".to_owned(),
             cf_overrides: BTreeMap::new(),
             update_endpoint: None,
             speed_limit_kbps: 0,
@@ -132,6 +135,9 @@ impl AppConfig {
         self.version = CONFIG_VERSION;
         self.workers = self.workers.clamp(1, 16);
         self.concurrent_jobs = self.concurrent_jobs.clamp(1, 32);
+        if !matches!(self.proxy_mode.as_str(), "manual" | "system" | "direct") {
+            self.proxy_mode = "manual".to_owned();
+        }
         self.speed_limit_kbps = self.speed_limit_kbps.min(1_000_000);
         if !QUALITY_VALUES.contains(&self.quality.as_str()) {
             self.quality = "highest".to_owned();
