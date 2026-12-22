@@ -507,14 +507,20 @@ async fn translate_command(
         target
     );
     let client = build_client()?;
+    let memory = javdl_subtitle::translation_memory::TranslationMemory::open(
+        javdl_config::config_path().with_file_name("translation-memory.json"),
+    );
     let written = translate_file(
         &client,
         &path,
         output.as_deref(),
         &settings,
         &api_key,
-        &source,
-        &target,
+        javdl_subtitle::engine::FileTranslateOptions {
+            source: &source,
+            target: &target,
+            memory: Some(&memory),
+        },
     )
     .await?;
     println!("已寫出: {}", written.display());

@@ -349,8 +349,15 @@ async fn translate_subtitle(
         None,
         &settings,
         &api_key.unwrap_or_default(),
-        &source,
-        &target,
+        javdl_subtitle::engine::FileTranslateOptions {
+            source: &source,
+            target: &target,
+            memory: Some(
+                &javdl_subtitle::translation_memory::TranslationMemory::open(
+                    javdl_config::config_path().with_file_name("translation-memory.json"),
+                ),
+            ),
+        },
     )
     .await
     .map_err(|error| error.to_string())?;

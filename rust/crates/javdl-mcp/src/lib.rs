@@ -330,14 +330,21 @@ impl JavdlMcp {
         let target = args.target.unwrap_or_else(|| "zh-TW".to_owned());
         let source = args.source.unwrap_or_else(|| "ja".to_owned());
         let output = args.output.map(std::path::PathBuf::from);
+        // 翻譯記憶與其他元件的檔案放在同一個目錄。
+        let memory = javdl_subtitle::translation_memory::TranslationMemory::open(
+            javdl_config::config_path().with_file_name("translation-memory.json"),
+        );
         match javdl_subtitle::engine::translate_file(
             self.jobs.client(),
             std::path::Path::new(&args.path),
             output.as_deref(),
             &settings,
             &api_key,
-            &source,
-            &target,
+            javdl_subtitle::engine::FileTranslateOptions {
+                source: &source,
+                target: &target,
+                memory: Some(&memory),
+            },
         )
         .await
         {

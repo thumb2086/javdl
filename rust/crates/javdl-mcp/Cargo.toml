@@ -12,6 +12,7 @@ axum = "0.8"
 base64 = "0.23"
 getrandom = "0.4"
 javdl-core = { path = "../javdl-core" }
+javdl-config = { path = "../javdl-config" }
 javdl-hls = { path = "../javdl-hls" }
 javdl-http = { path = "../javdl-http" }
 javdl-metadata = { path = "../javdl-metadata" }

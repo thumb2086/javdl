@@ -7,6 +7,7 @@
 //! ASR（語音辨識）與本機翻譯引擎尚未接上；目前可用的路徑是
 //! 線上字幕庫 + LLM 翻譯。
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -19,6 +20,7 @@ use crate::domain::{
 use crate::llm::{HttpTransport, LanguagePair, LlmSettings, TranslateHooks, translate_cues};
 use crate::phrase_memory::{exact_translation, restore_terminal_punctuation};
 use crate::providers::{Provider, SubtitlePayload, default_providers, find_provider, search_all};
+use crate::translation_memory::TranslationMemory;
 
 // ── 錯誤 ────────────────────────────────────────────────────────
 
@@ -187,6 +189,29 @@ pub async fn translate_track(
     source: &str,
     target: &str,
 ) -> Result<SubtitleTrack, EngineError> {
+    translate_track_with_memory(client, track, settings, api_key, source, target, None).await
+}
+
+/// 翻譯記憶的版本鍵：引擎版本＋供應商＋模型（換模型不會誤用舊譯文）。
+fn memory_version(settings: &LlmSettings) -> String {
+    format!(
+        "{}+{}+{}",
+        env!("CARGO_PKG_VERSION"),
+        settings.provider.id(),
+        settings.model
+    )
+}
+
+/// 同 [`translate_track`]，但可帶入翻譯記憶（命中就不送模型）。
+pub async fn translate_track_with_memory(
+    client: &HttpClient,
+    track: &SubtitleTrack,
+    settings: &LlmSettings,
+    api_key: &str,
+    source: &str,
+    target: &str,
+    memory: Option<&TranslationMemory>,
+) -> Result<SubtitleTrack, EngineError> {
     if track.cues.is_empty() {
         return Ok(track.clone());
     }
@@ -198,6 +223,25 @@ pub async fn translate_track(
         .map(|text| exact_translation(text, source, target).map(str::to_owned))
         .collect();
     let from_memory: Vec<bool> = resolved.iter().map(Option::is_some).collect();
+
+    // 翻譯記憶：之前翻譯過的原文直接重用。
+    let version = memory_version(settings);
+    if let Some(memory) = memory {
+        let pending: Vec<String> = model_inputs
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| resolved[*index].is_none())
+            .map(|(_, text)| text.clone())
+            .collect();
+        let memory_hits = memory.lookup(&pending, source, target, &version);
+        for (index, text) in model_inputs.iter().enumerate() {
+            if resolved[index].is_none()
+                && let Some(translated) = memory_hits.get(text)
+            {
+                resolved[index] = Some(translated.clone());
+            }
+        }
+    }
 
     let misses: Vec<(usize, String)> = model_inputs
         .iter()
@@ -225,8 +269,13 @@ pub async fn translate_track(
                 misses.len()
             )));
         }
-        for ((index, _), translated) in misses.into_iter().zip(result.translations) {
+        let mut fresh = BTreeMap::new();
+        for ((index, text), translated) in misses.into_iter().zip(result.translations) {
+            fresh.insert(text, translated.clone());
             resolved[index] = Some(translated);
+        }
+        if let Some(memory) = memory {
+            let _ = memory.store(&fresh, source, target, &version);
         }
     }
 
@@ -255,17 +304,30 @@ pub async fn translate_track(
 /// 翻譯本機字幕檔並寫出（CLI 與 MCP 共用）。
 ///
 /// 未指定 `output` 時寫到來源同目錄的 `{檔名}.{target}.srt`，回傳實際寫出的路徑。
+/// 翻譯檔案時的語言與記憶選項。
+pub struct FileTranslateOptions<'a> {
+    pub source: &'a str,
+    pub target: &'a str,
+    pub memory: Option<&'a TranslationMemory>,
+}
+
 pub async fn translate_file(
     client: &HttpClient,
     path: &Path,
     output: Option<&Path>,
     settings: &LlmSettings,
     api_key: &str,
-    source: &str,
-    target: &str,
+    options: FileTranslateOptions<'_>,
 ) -> Result<PathBuf, EngineError> {
+    let FileTranslateOptions {
+        source,
+        target,
+        memory,
+    } = options;
     let track = crate::domain::load_subtitle_file(path)?;
-    let translated = translate_track(client, &track, settings, api_key, source, target).await?;
+    let translated =
+        translate_track_with_memory(client, &track, settings, api_key, source, target, memory)
+            .await?;
     let output = match output {
         Some(path) => path.to_path_buf(),
         None => {

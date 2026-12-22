@@ -13,6 +13,7 @@ pub mod llm;
 pub mod phrase_memory;
 pub mod providers;
 pub mod translate;
+pub mod translation_memory;
 
 mod phrase_memory_data;
 
