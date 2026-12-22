@@ -14,6 +14,22 @@
   font-family: "Segoe UI", "Noto Sans TC", system-ui, sans-serif;
 }
 
+/* 淺色主題：由前端依設定切換 data-theme。 */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f5f6f8;
+  --panel: #ffffff;
+  --panel-2: #eceef2;
+  --border: #d9dce2;
+  --text: #1b1c1f;
+  --muted: #62656d;
+  --accent: #d61f4a;
+  --accent-2: #b3163c;
+  --ok: #1a9c68;
+  --warn: #b97a00;
+  --err: #c93030;
+}
+
 * {
   box-sizing: border-box;
 }
@@ -667,9 +683,22 @@ button:disabled {
   display: flex;
   align-items: center;
   padding: 0 16px;
-  background: #101114;
+  background: var(--panel);
   border-top: 1px solid var(--border);
   color: var(--muted);
   font-size: 0.72rem;
   z-index: 20;
+}
+
+.subtitle-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.subtitle-bar input {
+  flex: 1;
+  min-width: 220px;
 }

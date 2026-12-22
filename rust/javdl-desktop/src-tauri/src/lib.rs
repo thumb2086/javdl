@@ -234,6 +234,13 @@ async fn fetch_subtitle(
 }
 
 #[tauri::command]
+fn read_subtitle_file(path: String) -> Result<String, String> {
+    let track = javdl_subtitle::domain::load_subtitle_file(std::path::Path::new(&path))
+        .map_err(|error| error.to_string())?;
+    Ok(track.to_srt())
+}
+
+#[tauri::command]
 fn clear_history(state: State<'_, AppState>) -> Result<(), String> {
     state
         .jobs
@@ -906,6 +913,7 @@ pub fn run() {
             get_settings,
             fetch_subtitle,
             translate_subtitle,
+            read_subtitle_file,
             list_history,
             clear_history,
             browse_page,

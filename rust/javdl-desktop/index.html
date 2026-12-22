@@ -20,6 +20,11 @@
           <option value="zh">中文</option>
           <option value="en">English</option>
         </select>
+        <select id="theme-select" class="language-select" aria-label="主題">
+          <option value="dark">深色</option>
+          <option value="light">淺色</option>
+          <option value="system">跟隨系統</option>
+        </select>
         <span class="badge" id="app-version">v…</span>
       </div>
     </header>
@@ -120,6 +125,14 @@
             </div>
             <div id="metadata-panel" class="metadata"></div>
             <video id="preview-player" class="preview-player" controls playsinline></video>
+            <div class="subtitle-bar">
+              <input id="player-subtitle-path" type="text" placeholder="字幕檔路徑（SRT／VTT／ASS）" autocomplete="off" />
+              <button id="player-subtitle-load" type="button" class="ghost">載入字幕</button>
+              <button id="player-subtitle-earlier" type="button" class="ghost">−0.5s</button>
+              <button id="player-subtitle-later" type="button" class="ghost">＋0.5s</button>
+              <button id="player-subtitle-off" type="button" class="ghost">關閉</button>
+              <span id="player-subtitle-message" class="message"></span>
+            </div>
             <p class="hint">下載位置：<span id="output-root" class="muted">載入中…</span></p>
           </form>
         </section>

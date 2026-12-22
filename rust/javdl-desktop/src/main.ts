@@ -204,6 +204,8 @@ async function fetchSubtitle(): Promise<void> {
       baseName: subtitleName.value.trim() || null,
     });
     subtitleMessage.textContent = `${outcome.provider} · ${outcome.language} · ${outcome.cue_count} cue → ${outcome.path}`;
+    // 下載好的字幕可以直接載入播放器。
+    playerSubtitlePath.value = outcome.path;
   } catch (error) {
     subtitleMessage.textContent = String(error);
   } finally {
@@ -1445,3 +1447,169 @@ setInterval(() => {
     }
   })();
 }, 800);
+
+// ── 主題（深色／淺色／跟隨系統） ─────────────────────────────
+
+const THEME_KEY = "javdl.theme";
+type Theme = "dark" | "light" | "system";
+const themeSelect = document.querySelector<HTMLSelectElement>("#theme-select");
+const systemLight = window.matchMedia("(prefers-color-scheme: light)");
+
+function applyTheme(theme: Theme): void {
+  const light =
+    theme === "light" || (theme === "system" && systemLight.matches);
+  document.documentElement.dataset.theme = light ? "light" : "dark";
+}
+
+if (themeSelect) {
+  // `?theme=light` 方便測試（不寫回 localStorage）。
+  const queryTheme = new URLSearchParams(location.search).get("theme") as Theme | null;
+  const savedTheme = queryTheme ?? (localStorage.getItem(THEME_KEY) as Theme | null) ?? "system";
+  themeSelect.value = savedTheme;
+  applyTheme(savedTheme);
+  themeSelect.addEventListener("change", () => {
+    const theme = themeSelect.value as Theme;
+    localStorage.setItem(THEME_KEY, theme);
+    applyTheme(theme);
+  });
+  systemLight.addEventListener("change", () => {
+    if ((localStorage.getItem(THEME_KEY) as Theme | null) === "system") {
+      applyTheme("system");
+    }
+  });
+}
+
+// ── 播放器字幕軌 ──────────────────────────────────────────────
+// 載入本機字幕檔（SRT／VTT／ASS，後端統一轉成 SRT），轉成 WebVTT 後掛到播放器。
+
+interface PlayerCue {
+  start: number;
+  end: number;
+  text: string;
+}
+
+let playerCues: PlayerCue[] = [];
+let playerSubtitleOffset = 0;
+let playerSubtitleBlob: string | null = null;
+
+const playerSubtitlePath = document.querySelector<HTMLInputElement>("#player-subtitle-path")!;
+const playerSubtitleLoad = document.querySelector<HTMLButtonElement>("#player-subtitle-load")!;
+const playerSubtitleEarlier = document.querySelector<HTMLButtonElement>("#player-subtitle-earlier")!;
+const playerSubtitleLater = document.querySelector<HTMLButtonElement>("#player-subtitle-later")!;
+const playerSubtitleOff = document.querySelector<HTMLButtonElement>("#player-subtitle-off")!;
+const playerSubtitleMessage = document.querySelector<HTMLElement>("#player-subtitle-message")!;
+
+function parseSrtTime(value: string): number | null {
+  const match = value.trim().match(/^(?:(\d+):)?(\d+):(\d+)[,.](\d+)/);
+  if (!match) {
+    return null;
+  }
+  const [, hours = "0", minutes, seconds, fraction] = match;
+  return (
+    Number(hours) * 3_600_000 +
+    Number(minutes) * 60_000 +
+    Number(seconds) * 1000 +
+    Number(fraction.padEnd(3, "0").slice(0, 3))
+  );
+}
+
+function parseSrtCues(text: string): PlayerCue[] {
+  const cues: PlayerCue[] = [];
+  for (const block of text.replace(/\r\n?/g, "\n").split(/\n{2,}/)) {
+    const lines = block.split("\n").filter((line) => line.length > 0);
+    const timingIndex = lines.findIndex((line) => line.includes("-->"));
+    if (timingIndex < 0) {
+      continue;
+    }
+    const [startText, endText] = lines[timingIndex].split("-->");
+    const start = parseSrtTime(startText);
+    const end = parseSrtTime(endText);
+    const text = lines.slice(timingIndex + 1).join("\n").trim();
+    if (start !== null && end !== null && text) {
+      cues.push({ start, end, text });
+    }
+  }
+  return cues;
+}
+
+function formatVttTime(millis: number): string {
+  const total = Math.max(0, Math.round(millis));
+  const hours = Math.floor(total / 3_600_000);
+  const minutes = Math.floor((total % 3_600_000) / 60_000);
+  const seconds = Math.floor((total % 60_000) / 1000);
+  const rest = total % 1000;
+  const pad = (value: number, size = 2) => String(value).padStart(size, "0");
+  return `${pad(hours)}:${pad(minutes)}:${pad(seconds)}.${pad(rest, 3)}`;
+}
+
+/// 依目前 cue 與位移重建播放器的字幕軌。
+function applyPlayerSubtitle(): void {
+  for (const track of previewPlayer.querySelectorAll("track")) {
+    track.remove();
+  }
+  if (playerSubtitleBlob) {
+    URL.revokeObjectURL(playerSubtitleBlob);
+    playerSubtitleBlob = null;
+  }
+  if (playerCues.length === 0) {
+    return;
+  }
+  const lines = ["WEBVTT", ""];
+  for (const cue of playerCues) {
+    const start = Math.max(0, cue.start + playerSubtitleOffset);
+    const end = Math.max(start + 1, cue.end + playerSubtitleOffset);
+    lines.push(`${formatVttTime(start)} --> ${formatVttTime(end)}`, cue.text, "");
+  }
+  const blob = new Blob([lines.join("\n")], { type: "text/vtt" });
+  playerSubtitleBlob = URL.createObjectURL(blob);
+  const track = document.createElement("track");
+  track.kind = "subtitles";
+  track.label = "字幕";
+  track.srclang = "und";
+  track.default = true;
+  track.src = playerSubtitleBlob;
+  track.addEventListener("load", () => {
+    if (track.track) {
+      track.track.mode = "showing";
+    }
+  });
+  previewPlayer.append(track);
+  playerSubtitleMessage.textContent =
+    `已載入 ${playerCues.length} 個 cue（位移 ${(playerSubtitleOffset / 1000).toFixed(1)} 秒）`;
+}
+
+playerSubtitleLoad.addEventListener("click", async () => {
+  const path = playerSubtitlePath.value.trim();
+  if (!path) {
+    playerSubtitleMessage.textContent = "請先輸入字幕檔路徑";
+    return;
+  }
+  playerSubtitleLoad.disabled = true;
+  try {
+    const srt = await invoke<string>("read_subtitle_file", { path });
+    playerCues = parseSrtCues(srt);
+    playerSubtitleOffset = 0;
+    applyPlayerSubtitle();
+  } catch (error) {
+    playerSubtitleMessage.textContent = String(error);
+  } finally {
+    playerSubtitleLoad.disabled = false;
+  }
+});
+
+playerSubtitleEarlier.addEventListener("click", () => {
+  playerSubtitleOffset -= 500;
+  applyPlayerSubtitle();
+});
+
+playerSubtitleLater.addEventListener("click", () => {
+  playerSubtitleOffset += 500;
+  applyPlayerSubtitle();
+});
+
+playerSubtitleOff.addEventListener("click", () => {
+  playerCues = [];
+  playerSubtitleOffset = 0;
+  applyPlayerSubtitle();
+  playerSubtitleMessage.textContent = "已關閉字幕";
+});
