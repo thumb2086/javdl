@@ -1,6 +1,7 @@
 name: Release
 
-# Tag 觸發：v0.1.0 等。tauri.conf.json 的 version 必須與 tag 一致。
+# Tag 觸發：v0.1.0 等。版本唯一來源是 tag；建置前由
+# scripts/set-version.mjs 注入到 Cargo.toml、tauri.conf.json 與 package.json。
 on:
   push:
     tags: ["v*"]
@@ -24,6 +25,9 @@ jobs:
           cache-dependency-path: rust/javdl-desktop/package-lock.json
 
       - uses: dtolnay/rust-toolchain@stable
+
+      - name: 版本注入（以 tag 為唯一來源）
+        run: node scripts/set-version.mjs --tag "${{ github.ref_name }}"
 
       - uses: Swatinem/rust-cache@v2
         with:

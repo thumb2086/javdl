@@ -26,6 +26,8 @@ jobs:
         with:
           components: rustfmt
       - run: cargo fmt --all -- --check
+      - name: 版本一致性（Cargo.toml／tauri.conf.json／package.json）
+        run: node scripts/set-version.mjs --check
 
   check:
     name: clippy + test（Windows）

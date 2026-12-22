@@ -29,7 +29,10 @@
    - `GITHUB_TOKEN`（Actions 內建）
 5. `includeUpdaterJson: true`：Release 會附上 `latest.json`，App 的更新檢查就是讀它。
 6. App 內「更新檢查網址」填 `https://github.com/<owner>/<repo>/releases/latest/download/latest.json`。
-7. 版本：以 tag 為準，同步 `Cargo.toml`、`tauri.conf.json` 與 `package.json`。
+7. 版本：**tag 是唯一來源**，建置前由 `scripts/set-version.mjs --tag <tag>` 注入到
+   `Cargo.toml`、`tauri.conf.json`、`rust/javdl-desktop/package.json`（含 lock）與
+   `packaging/npm/package.json`；CI 另以 `--check` 驗證各檔案版本一致。
+   npm 發佈在同一個 tag 觸發（`publish.yml`），已存在的版本會自動略過。
 
 ## 之後可加
 
