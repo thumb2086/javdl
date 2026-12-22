@@ -30,7 +30,8 @@
 | 代理設定 | `javdl-http::system_proxy` | done | 手動／Windows 系統代理／直連（PAC 不支援） |
 | 鏡像輪替 | `javdl-sites::mirror_urls`＋`javdl-service::fetch` | 部分 | Cloudflare 攔截頁偵測與換鏡像；原版第二輪會清 cookie，我們沒有清 cookie 介面 |
 | ASR／本機翻譯 | `javdl-subtitle` | 不在範圍 | 使用者 2026-12-22 決定不需要 |
-| `docker_cli.py`、Docker 映像 | `javdl mcp`／CLI | 部分 | CLI 與 MCP 已有、`Dockerfile` 已寫；Docker 映像尚未實際建置（Docker Desktop 未執行） |
+| OCR 硬字幕 | - | 不在範圍 | 使用者 2026-12-23 決定不需要 |
+| `docker_cli.py`、Docker 映像 | `javdl mcp`／CLI | 不在範圍 | 使用者 2026-12-23 決定不需要；`Dockerfile.rust` 仍保留給需要的 Linux 環境 |
 | MCP | `javdl-mcp` | done（原版沒有） | stdio＋本機 HTTP，10 個工具（下載、字幕、瀏覽、metadata、歷史、更新） |
 | npm 啟動器 | `packaging/npm` | done | 已發佈 `@thumb2087/javdl`（`npx -y @thumb2087/javdl --version` 實測通過；`javdl` 名稱被 npm 以與 `jade` 相似為由拒絕） |
 | 官方網站 | `site/`＋`.github/workflows/pages.yml` | done（原版沒有） | 比照 FetchJAV 網站版型：https://thumb2086.github.io/javdl/ |

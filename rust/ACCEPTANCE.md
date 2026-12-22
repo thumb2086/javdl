@@ -79,7 +79,7 @@
 - [x] 自動更新程式碼與簽章金鑰（公鑰在 `tauri.conf.json`，私鑰在 `~/.thumb-secrets`）。
 - [x] 自動更新端到端（2026-12-22 實測兩次：0.1.0 → 0.1.1、0.1.1 → 0.1.2；檢查更新 → 安裝 → 重新啟動，無 UAC，螢幕鎖定狀態下也成功）。
 - [x] Release CI（tag `v*` → `tauri-action` → Release＋`latest.json`）。
-- [ ] Docker 映像實際建置（Dockerfile 已有）。
+- [x] Docker 映像：使用者 2026-12-23 決定不需要（只為 Linux 伺服器／NAS 執行 CLI／MCP；Windows 桌面 App 不需要）。
 
 ## I. 效能
 
