@@ -358,15 +358,20 @@ button:disabled {
 }
 
 .browse-layout {
-  display: grid;
-  grid-template-columns: 220px 1fr;
+  display: flex;
   gap: 18px;
-  align-items: start;
+  align-items: flex-start;
+}
+
+.browse-layout .cards {
+  flex: 1;
+  min-width: 0;
 }
 
 .tag-sidebar {
   display: grid;
   gap: 14px;
+  flex: 0 0 220px;
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 14px;
@@ -407,7 +412,12 @@ button:disabled {
 
 @media (max-width: 900px) {
   .browse-layout {
-    grid-template-columns: 1fr;
+    flex-direction: column;
+  }
+
+  .tag-sidebar {
+    flex-basis: auto;
+    width: 100%;
   }
 }
 
@@ -426,16 +436,22 @@ button:disabled {
   transform: translateY(-2px);
 }
 
+.video-card {
+  align-self: start;
+}
+
 .video-card img,
 .cover-placeholder {
   width: 100%;
   aspect-ratio: 16 / 9;
+  height: auto;
   object-fit: cover;
   background: #0c0d10;
   color: var(--muted);
   display: grid;
   place-items: center;
   font-size: 0.75rem;
+  flex-shrink: 0;
 }
 
 .video-body {
