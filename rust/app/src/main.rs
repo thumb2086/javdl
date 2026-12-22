@@ -129,7 +129,14 @@ async fn download_command(
         workers,
         quality: ResolutionPreference::parse(&quality),
     };
-    let outcome = download(&client, &request, cancel.as_ref(), print_progress).await?;
+    let outcome = download(
+        &client,
+        &request,
+        cancel.as_ref(),
+        &javdl_service::download::DownloadContext::default(),
+        print_progress,
+    )
+    .await?;
     eprintln!();
     println!(
         "完成: {}（{} 個分段，{:.1} MB）",

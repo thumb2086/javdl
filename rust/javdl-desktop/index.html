@@ -245,6 +245,10 @@
               <span>代理（選填）</span>
               <input id="settings-proxy" type="text" placeholder="http://127.0.0.1:7890 或 socks5h://..." />
             </label>
+            <label class="field">
+              <span>速度上限 KB/s（0=不限）</span>
+              <input id="settings-speed" type="number" min="0" step="64" />
+            </label>
           </div>
           <div class="actions">
             <button id="settings-save" type="button" class="primary">儲存</button>

@@ -40,6 +40,7 @@ struct SettingsView {
     quality: String,
     proxy: Option<String>,
     update_endpoint: Option<String>,
+    speed_limit_kbps: u64,
     cf_overrides: Vec<CfOverrideView>,
 }
 
@@ -50,6 +51,7 @@ fn settings_view(config: &AppConfig) -> SettingsView {
         quality: config.quality.clone(),
         proxy: config.proxy.clone(),
         update_endpoint: config.update_endpoint.clone(),
+        speed_limit_kbps: config.speed_limit_kbps,
         cf_overrides: config
             .cf_overrides
             .iter()
@@ -68,6 +70,7 @@ struct SettingsUpdate {
     workers: usize,
     quality: String,
     proxy: String,
+    speed_limit_kbps: u64,
 }
 
 #[tauri::command]
@@ -81,6 +84,7 @@ fn save_settings(
     }
     config.workers = settings.workers;
     config.quality = settings.quality;
+    config.speed_limit_kbps = settings.speed_limit_kbps;
     let proxy = settings.proxy.trim();
     config.proxy = if proxy.is_empty() {
         None
@@ -671,12 +675,16 @@ pub fn run() {
                     );
                 }
             }
-            let jobs = JobManager::with_history(
+            let jobs = JobManager::with_limits(
                 client,
                 config.output_root.clone(),
                 Some(javdl_service::history::History::new(
                     javdl_config::config_path().with_file_name("history.jsonl"),
                 )),
+                javdl_service::jobs::JobLimits {
+                    speed_limit_bps: config.speed_limit_kbps.saturating_mul(1024),
+                    ..Default::default()
+                },
             );
             let watcher = javdl_service::watcher::Watcher::load(
                 javdl_config::config_path().with_file_name("watch.json"),

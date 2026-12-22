@@ -26,6 +26,15 @@ pub struct DownloadRequest {
     pub quality: ResolutionPreference,
 }
 
+/// 下載時共用的資源限制（由呼叫端注入）。
+#[derive(Clone, Default)]
+pub struct DownloadContext {
+    /// 跨工作共用的分段並發上限。
+    pub global_segments: Option<std::sync::Arc<tokio::sync::Semaphore>>,
+    /// 速度上限（bytes/秒）；0 表示不限。
+    pub speed_limit_bps: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DownloadOutcome {
     pub path: PathBuf,
@@ -86,6 +95,7 @@ async fn download_hls<F>(
     name: &str,
     workers: usize,
     quality: ResolutionPreference,
+    context: &DownloadContext,
     cancel: &AtomicBool,
     on_progress: F,
 ) -> Result<DownloadOutcome>
@@ -127,9 +137,14 @@ where
         store.clone(),
         DownloadOptions {
             workers,
+            speed_limit_bps: context.speed_limit_bps,
             ..DownloadOptions::default()
         },
     );
+    let downloader = match &context.global_segments {
+        Some(semaphore) => downloader.with_global_limit(semaphore.clone()),
+        None => downloader,
+    };
     let report = downloader
         .run(&transport, &plan, cancel, on_progress)
         .await?;
@@ -301,6 +316,7 @@ pub async fn download<F>(
     client: &HttpClient,
     request: &DownloadRequest,
     cancel: &AtomicBool,
+    context: &DownloadContext,
     on_progress: F,
 ) -> Result<DownloadOutcome>
 where
@@ -327,6 +343,7 @@ where
                 &name,
                 request.workers,
                 request.quality,
+                context,
                 cancel,
                 on_progress,
             )

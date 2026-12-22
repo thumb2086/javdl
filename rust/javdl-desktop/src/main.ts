@@ -49,6 +49,7 @@ const settingsOutput = document.querySelector<HTMLInputElement>("#settings-outpu
 const settingsWorkers = document.querySelector<HTMLInputElement>("#settings-workers")!;
 const settingsQuality = document.querySelector<HTMLSelectElement>("#settings-quality")!;
 const settingsProxy = document.querySelector<HTMLInputElement>("#settings-proxy")!;
+const settingsSpeed = document.querySelector<HTMLInputElement>("#settings-speed")!;
 const settingsSave = document.querySelector<HTMLButtonElement>("#settings-save")!;
 const settingsMessage = document.querySelector<HTMLElement>("#settings-message")!;
 const cfHost = document.querySelector<HTMLInputElement>("#cf-host")!;
@@ -71,6 +72,7 @@ interface SettingsView {
   quality: string;
   proxy: string | null;
   update_endpoint: string | null;
+  speed_limit_kbps: number;
   cf_overrides: CfOverride[];
 }
 
@@ -294,6 +296,7 @@ function applySettings(settings: SettingsView): void {
   settingsWorkers.value = String(settings.workers);
   settingsQuality.value = settings.quality;
   settingsProxy.value = settings.proxy ?? "";
+  settingsSpeed.value = String(settings.speed_limit_kbps);
   updateEndpoint.value = settings.update_endpoint ?? "";
   renderCfOverrides(settings.cf_overrides);
 }
@@ -357,6 +360,7 @@ settingsSave.addEventListener("click", async () => {
         workers: Number(settingsWorkers.value) || 4,
         quality: settingsQuality.value,
         proxy: settingsProxy.value,
+        speedLimitKbps: Number(settingsSpeed.value) || 0,
       },
     });
     applySettings(settings);

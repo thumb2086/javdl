@@ -8,11 +8,13 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Instant;
 
 use futures::StreamExt;
 use javdl_hls::{RetryPolicy, SegmentPlan, decrypt_segment, validate_segment};
+use tokio::sync::Semaphore;
 use url::Url;
 
 use crate::store::SegmentStore;
@@ -80,6 +82,8 @@ impl std::error::Error for DownloadError {}
 pub struct DownloadOptions {
     pub workers: usize,
     pub retry: RetryPolicy,
+    /// 速度上限（bytes/秒）；0 表示不限速。
+    pub speed_limit_bps: u64,
 }
 
 impl Default for DownloadOptions {
@@ -87,6 +91,41 @@ impl Default for DownloadOptions {
         Self {
             workers: 4,
             retry: RetryPolicy::default(),
+            speed_limit_bps: 0,
+        }
+    }
+}
+
+/// 粗略的全域速率限制：依累計位元組與經過時間節流。
+///
+/// 分段是並發下載的，所以這是「平均速率」上限，不是嚴格的 token bucket。
+#[derive(Debug)]
+pub struct RateLimiter {
+    bytes_per_second: u64,
+    start: Instant,
+    bytes: AtomicU64,
+}
+
+impl RateLimiter {
+    pub fn new(bytes_per_second: u64) -> Self {
+        Self {
+            bytes_per_second,
+            start: Instant::now(),
+            bytes: AtomicU64::new(0),
+        }
+    }
+
+    /// 記錄下載量，必要時等到符合速率。
+    pub async fn record(&self, bytes: u64) {
+        if self.bytes_per_second == 0 {
+            return;
+        }
+        let total = self.bytes.fetch_add(bytes, Ordering::Relaxed) + bytes;
+        let expected =
+            std::time::Duration::from_secs_f64(total as f64 / self.bytes_per_second as f64);
+        let elapsed = self.start.elapsed();
+        if expected > elapsed {
+            tokio::time::sleep(expected - elapsed).await;
         }
     }
 }
@@ -125,11 +164,23 @@ enum Outcome {
 pub struct SegmentDownloader {
     store: SegmentStore,
     options: DownloadOptions,
+    /// 跨工作共用的分段並發上限。
+    global: Option<Arc<Semaphore>>,
 }
 
 impl SegmentDownloader {
     pub fn new(store: SegmentStore, options: DownloadOptions) -> Self {
-        Self { store, options }
+        Self {
+            store,
+            options,
+            global: None,
+        }
+    }
+
+    /// 加上跨工作共用的分段並發上限（對照原版 `_segment_request_gate`）。
+    pub fn with_global_limit(mut self, semaphore: Arc<Semaphore>) -> Self {
+        self.global = Some(semaphore);
+        self
     }
 
     pub fn store(&self) -> &SegmentStore {
@@ -160,6 +211,7 @@ impl SegmentDownloader {
         let mut failures: HashMap<usize, String> = HashMap::new();
         let rounds = self.options.retry.rounds.max(1);
         let workers = self.options.workers.max(1);
+        let limiter = Arc::new(RateLimiter::new(self.options.speed_limit_bps));
 
         for round in 1..=rounds {
             if pending.is_empty() || cancel.load(Ordering::Relaxed) {
@@ -175,10 +227,20 @@ impl SegmentDownloader {
                 let completed = &completed;
                 let bytes = &bytes;
                 let on_progress = &on_progress;
+                let global = self.global.as_ref();
+                let limiter = &limiter;
                 async move {
                     if cancel.load(Ordering::Relaxed) {
                         return (index, Outcome::Cancelled);
                     }
+                    // 跨工作共用的分段名額；用完就等。
+                    let _global_permit = match global {
+                        Some(semaphore) => match semaphore.acquire().await {
+                            Ok(permit) => Some(permit),
+                            Err(_) => return (index, Outcome::Cancelled),
+                        },
+                        None => None,
+                    };
                     let range = segment.byte_range.map(|range| {
                         let start = range.offset.unwrap_or(0);
                         (start, start + range.length.saturating_sub(1))
@@ -214,6 +276,7 @@ impl SegmentDownloader {
                                                 total,
                                                 bytes_per_second: downloaded as f64 / elapsed,
                                             });
+                                            limiter.record(data.len() as u64).await;
                                             Outcome::Done
                                         }
                                     },
@@ -374,6 +437,7 @@ mod tests {
                 base_delay: Duration::ZERO,
                 max_delay: Duration::ZERO,
             },
+            speed_limit_bps: 0,
         }
     }
 
@@ -476,5 +540,22 @@ mod tests {
             .unwrap();
         assert_eq!(report.completed, 0);
         assert_eq!(transport.calls.load(Ordering::Relaxed), 0);
+    }
+
+    #[tokio::test]
+    async fn rate_limiter_waits_for_the_budget() {
+        let limiter = RateLimiter::new(2_000); // 2 KB/s
+        let start = Instant::now();
+        limiter.record(100).await; // 50 ms
+        limiter.record(100).await; // 累計 100 ms
+        assert!(start.elapsed() >= std::time::Duration::from_millis(90));
+    }
+
+    #[tokio::test]
+    async fn rate_limiter_without_limit_does_not_wait() {
+        let limiter = RateLimiter::new(0);
+        let start = Instant::now();
+        limiter.record(1_000_000).await;
+        assert!(start.elapsed() < std::time::Duration::from_millis(50));
     }
 }

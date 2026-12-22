@@ -33,6 +33,8 @@ pub struct AppConfig {
     pub cf_overrides: BTreeMap<String, CfOverride>,
     /// 自動更新的檢查位址（GitHub Releases 的 `latest.json`）。
     pub update_endpoint: Option<String>,
+    /// 下載速度上限（KB/s）；0 表示不限。
+    pub speed_limit_kbps: u64,
     pub subtitle: SubtitleConfig,
 }
 
@@ -46,6 +48,7 @@ impl Default for AppConfig {
             proxy: None,
             cf_overrides: BTreeMap::new(),
             update_endpoint: None,
+            speed_limit_kbps: 0,
             subtitle: SubtitleConfig::default(),
         }
     }
@@ -114,6 +117,7 @@ impl AppConfig {
     pub fn normalized(mut self) -> Self {
         self.version = CONFIG_VERSION;
         self.workers = self.workers.clamp(1, 16);
+        self.speed_limit_kbps = self.speed_limit_kbps.min(1_000_000);
         if !QUALITY_VALUES.contains(&self.quality.as_str()) {
             self.quality = "highest".to_owned();
         }

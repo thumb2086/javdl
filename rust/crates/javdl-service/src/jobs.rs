@@ -50,12 +50,36 @@ pub struct JobSnapshot {
 /// 同時最多幾個下載工作（FetchJAV 的下載管理器也有限流）。
 pub const DEFAULT_CONCURRENT_JOBS: usize = 2;
 
+/// 下載資源上限。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JobLimits {
+    /// 同時執行的下載工作數。
+    pub concurrent_jobs: usize,
+    /// 跨工作共用的分段並發上限（對照原版 `BoundedSemaphore(8)`）。
+    pub global_segments: usize,
+    /// 全域速度上限（bytes/秒）；0 表示不限。
+    pub speed_limit_bps: u64,
+}
+
+impl Default for JobLimits {
+    fn default() -> Self {
+        Self {
+            concurrent_jobs: DEFAULT_CONCURRENT_JOBS,
+            global_segments: 8,
+            speed_limit_bps: 0,
+        }
+    }
+}
+
 struct Inner {
     client: HttpClient,
     output_root: PathBuf,
     history: Option<History>,
+    limits: JobLimits,
     /// 限制同時執行的下載工作數。
     permits: Arc<Semaphore>,
+    /// 跨工作共用的分段名額。
+    segment_permits: Arc<Semaphore>,
     jobs: Mutex<HashMap<String, JobSnapshot>>,
     cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
     next_id: AtomicU64,
@@ -77,22 +101,24 @@ impl JobManager {
         output_root: impl Into<PathBuf>,
         history: Option<History>,
     ) -> Self {
-        Self::with_concurrency(client, output_root, history, DEFAULT_CONCURRENT_JOBS)
+        Self::with_limits(client, output_root, history, JobLimits::default())
     }
 
-    /// 指定同時執行的下載工作上限。
-    pub fn with_concurrency(
+    /// 指定下載資源上限。
+    pub fn with_limits(
         client: HttpClient,
         output_root: impl Into<PathBuf>,
         history: Option<History>,
-        concurrent_jobs: usize,
+        limits: JobLimits,
     ) -> Self {
         Self {
             inner: Arc::new(Inner {
                 client,
                 output_root: output_root.into(),
                 history,
-                permits: Arc::new(Semaphore::new(concurrent_jobs.max(1))),
+                limits,
+                permits: Arc::new(Semaphore::new(limits.concurrent_jobs.max(1))),
+                segment_permits: Arc::new(Semaphore::new(limits.global_segments.max(1))),
                 jobs: Mutex::new(HashMap::new()),
                 cancels: Mutex::new(HashMap::new()),
                 next_id: AtomicU64::new(1),
@@ -160,7 +186,17 @@ impl JobManager {
             if request.output.as_os_str().is_empty() {
                 request.output = output_root;
             }
-            let result = download(&inner.client, &request, &cancel, on_progress).await;
+            let result = download(
+                &inner.client,
+                &request,
+                &cancel,
+                &crate::download::DownloadContext {
+                    global_segments: Some(inner.segment_permits.clone()),
+                    speed_limit_bps: inner.limits.speed_limit_bps,
+                },
+                on_progress,
+            )
+            .await;
 
             let mut jobs = lock(&inner.jobs);
             if let Some(job) = jobs.get_mut(&task_id) {
