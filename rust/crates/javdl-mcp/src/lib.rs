@@ -14,6 +14,7 @@ use rmcp::{
     model::{CallToolResult, ContentBlock, ServerCapabilities, ServerConfig},
     schemars, tool, tool_handler, tool_router,
 };
+use serde::Deserialize;
 use url::Url;
 
 use axum::{
@@ -366,6 +367,109 @@ impl JavdlMcp {
         };
         Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
     }
+
+    // ── 版本更新 ──
+
+    async fn fetch_manifest(&self) -> Result<LatestManifest, String> {
+        let endpoint = update_endpoint();
+        let url = Url::parse(&endpoint).map_err(|error| format!("更新網址無效: {error}"))?;
+        let downloaded = self
+            .jobs
+            .client()
+            .get_bytes(&url, None)
+            .await
+            .map_err(|error| format!("取得更新資訊失敗: {error}"))?;
+        serde_json::from_slice(&downloaded.bytes)
+            .map_err(|error| format!("更新資訊格式錯誤: {error}"))
+    }
+
+    #[tool(description = "檢查是否有新版本（讀 GitHub Releases 的 latest.json）")]
+    async fn check_update(
+        &self,
+        Parameters(_args): Parameters<EmptyArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let current = env!("CARGO_PKG_VERSION");
+        match self.fetch_manifest().await {
+            Ok(manifest) => {
+                let LatestManifest { version, notes, .. } = manifest;
+                if is_newer(&version, current) {
+                    Ok(CallToolResult::success(vec![ContentBlock::text(format!(
+                        "有新版本 {version}（目前 {current}）\n更新網址: {}\n說明: {}",
+                        update_endpoint(),
+                        notes.unwrap_or_else(|| "（無）".to_owned())
+                    ))]))
+                } else {
+                    Ok(CallToolResult::success(vec![ContentBlock::text(format!(
+                        "已是最新版本（{current}）"
+                    ))]))
+                }
+            }
+            Err(error) => Ok(error_text(error)),
+        }
+    }
+
+    #[tool(description = "下載並安裝最新版本（驗證簽章後靜默執行安裝檔；完成後需重新開啟 App）")]
+    async fn install_update(
+        &self,
+        Parameters(_args): Parameters<EmptyArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let current = env!("CARGO_PKG_VERSION");
+        let manifest = match self.fetch_manifest().await {
+            Ok(manifest) => manifest,
+            Err(error) => return Ok(error_text(error)),
+        };
+        if !is_newer(&manifest.version, current) {
+            return Ok(error_text(format!("已是最新版本（{current}）")));
+        }
+        let Some(entry) = manifest.windows_entry() else {
+            return Ok(error_text("更新資訊沒有 Windows 安裝檔".to_owned()));
+        };
+        let url = match Url::parse(&entry.url) {
+            Ok(url) => url,
+            Err(error) => return Ok(error_text(format!("下載網址無效: {error}"))),
+        };
+        let installer = match self.jobs.client().get_bytes(&url, None).await {
+            Ok(installer) => installer,
+            Err(error) => {
+                return Ok(error_text(format!("下載安裝檔失敗: {error}")));
+            }
+        };
+        if let Err(error) = verify_artifact(&installer.bytes, &entry.signature) {
+            return Ok(error_text(format!("安裝檔未通過驗證，已中止: {error}")));
+        }
+        let path = match updates_dir() {
+            Ok(path) => path,
+            Err(error) => return Ok(error_text(error)),
+        };
+        let file = path.join(format!("JAV-Downloader-{}.exe", manifest.version));
+        if let Err(error) = std::fs::write(&file, &installer.bytes) {
+            return Ok(error_text(format!("寫入安裝檔失敗: {error}")));
+        }
+        match std::process::Command::new(&file).arg("/S").status() {
+            Ok(status) if status.success() => {
+                Ok(CallToolResult::success(vec![ContentBlock::text(format!(
+                    "已安裝 {}（簽章已驗證）。請重新開啟 App。",
+                    manifest.version
+                ))]))
+            }
+            Ok(status) => Ok(error_text(format!(
+                "安裝程式結束碼 {:?}；若 App 正在執行，請關閉後重試（安裝檔: {}）",
+                status.code(),
+                file.display()
+            ))),
+            Err(error) => Ok(error_text(format!("無法執行安裝程式: {error}"))),
+        }
+    }
+}
+
+/// 安裝檔的暫存位置：`%LOCALAPPDATA%\javdl\updates`。
+fn updates_dir() -> Result<std::path::PathBuf, String> {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let directory = base.join("javdl").join("updates");
+    std::fs::create_dir_all(&directory).map_err(|error| format!("建立更新資料夾失敗: {error}"))?;
+    Ok(directory)
 }
 
 #[tool_handler]
@@ -465,4 +569,145 @@ fn random_token() -> anyhow::Result<String> {
     let mut bytes = [0_u8; 32];
     getrandom::fill(&mut bytes).map_err(|error| anyhow::anyhow!("產生 token 失敗: {error}"))?;
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+// ── 版本更新 ──────────────────────────────────────────────────
+
+/// 更新簽章公鑰（與 `tauri.conf.json` 的 `plugins.updater.pubkey` 相同）。
+pub const UPDATER_PUBLIC_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDYyMEFDQUM3MjUxOThFRDQKUldUVWpoa2x4OG9LWWgyaVdUREVNc2F3RGRXVnkwQUFzQ1RzK1NtVmdpajlNL0dQQ01XY1BtUFUK";
+
+/// 預設的更新檢查位址；可用 `JAVDL_UPDATE_ENDPOINT` 覆寫。
+pub const DEFAULT_UPDATE_ENDPOINT: &str =
+    "https://github.com/thumb2086/javdl/releases/latest/download/latest.json";
+
+fn update_endpoint() -> String {
+    std::env::var("JAVDL_UPDATE_ENDPOINT")
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| DEFAULT_UPDATE_ENDPOINT.to_owned())
+}
+
+/// GitHub Release 的 `latest.json`（只取需要的欄位）。
+#[derive(Debug, Deserialize)]
+struct LatestManifest {
+    version: String,
+    #[serde(default)]
+    notes: Option<String>,
+    #[serde(default)]
+    platforms: std::collections::HashMap<String, PlatformEntry>,
+}
+
+#[derive(Debug, Deserialize)]
+struct PlatformEntry {
+    signature: String,
+    url: String,
+}
+
+impl LatestManifest {
+    /// Windows NSIS 安裝檔；沒有就退回通用項目。
+    fn windows_entry(&self) -> Option<&PlatformEntry> {
+        self.platforms
+            .get("windows-x86_64-nsis")
+            .or_else(|| self.platforms.get("windows-x86_64"))
+    }
+}
+
+/// 比較版本字串（容忍 `v` 前綴）；無法解析時視為不更新。
+fn is_newer(latest: &str, current: &str) -> bool {
+    let parse = |value: &str| semver::Version::parse(value.trim().trim_start_matches('v')).ok();
+    match (parse(latest), parse(current)) {
+        (Some(latest), Some(current)) => latest > current,
+        _ => false,
+    }
+}
+
+/// 驗證安裝檔的 minisign 簽章。
+fn verify_artifact(data: &[u8], signature_base64: &str) -> Result<(), String> {
+    verify_signature(data, signature_base64, UPDATER_PUBLIC_KEY)
+}
+
+/// 通用簽章驗證：公鑰與簽章都是「minisign 文字再 base64」。
+fn verify_signature(
+    data: &[u8],
+    signature_base64: &str,
+    public_key_base64: &str,
+) -> Result<(), String> {
+    use base64::Engine;
+
+    let engine = base64::engine::general_purpose::STANDARD;
+    let key_text = engine
+        .decode(public_key_base64)
+        .map_err(|error| format!("公鑰解碼失敗: {error}"))?;
+    let key_text = String::from_utf8(key_text).map_err(|error| format!("公鑰不是文字: {error}"))?;
+    let public_key = minisign_verify::PublicKey::decode(&key_text)
+        .map_err(|error| format!("公鑰格式錯誤: {error}"))?;
+    let signature_text = engine
+        .decode(signature_base64.trim())
+        .map_err(|error| format!("簽章解碼失敗: {error}"))?;
+    let signature_text =
+        String::from_utf8(signature_text).map_err(|error| format!("簽章不是文字: {error}"))?;
+    let signature = minisign_verify::Signature::decode(&signature_text)
+        .map_err(|error| format!("簽章格式錯誤: {error}"))?;
+    public_key
+        .verify(data, &signature, true)
+        .map_err(|error| format!("簽章驗證失敗: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use base64::Engine;
+
+    use super::*;
+
+    #[test]
+    fn compares_versions() {
+        assert!(is_newer("0.1.5", "0.1.4"));
+        assert!(is_newer("v0.2.0", "0.1.9"));
+        assert!(!is_newer("0.1.4", "0.1.4"));
+        assert!(!is_newer("0.1.3", "0.1.4"));
+        assert!(!is_newer("garbage", "0.1.4"));
+    }
+
+    #[test]
+    fn picks_windows_nsis_entry_first() {
+        let manifest: LatestManifest = serde_json::from_str(
+            r#"{"version":"0.1.0","platforms":{
+                "windows-x86_64":{"signature":"generic","url":"https://x/generic.exe"},
+                "windows-x86_64-nsis":{"signature":"nsis","url":"https://x/setup.exe"}}}"#,
+        )
+        .unwrap();
+        assert_eq!(manifest.windows_entry().unwrap().url, "https://x/setup.exe");
+
+        let manifest: LatestManifest =
+            serde_json::from_str(r#"{"version":"0.1.0","platforms":{}}"#).unwrap();
+        assert!(manifest.windows_entry().is_none());
+    }
+
+    // minisign-verify 的官方測試向量（非預先雜湊簽章）。
+    const TEST_PUBLIC_KEY: &str = "untrusted comment: minisign public key E7620F1842B4E81F\nRWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3";
+    const TEST_SIGNATURE: &str = "untrusted comment: signature from minisign secret key\nRUQf6LRCGA9i559r3g7V1qNyJDApGip8MfqcadIgT9CuhV3EMhHoN1mGTkUidF/z7SrlQgXdy8ofjb7bNJJylDOocrCo8KLzZwo=\ntrusted comment: timestamp:1556193335\tfile:test\ny/rUw2y8/hOUYjZU71eHp/Wo1KZ40fGy2VJEDl34XMJM+TX48Ss/17u3IvIfbVR1FkZZSNCisQbuQY+bHwhEBg==";
+
+    fn test_key_base64() -> String {
+        base64::engine::general_purpose::STANDARD.encode(TEST_PUBLIC_KEY)
+    }
+
+    fn test_signature_base64() -> String {
+        base64::engine::general_purpose::STANDARD.encode(TEST_SIGNATURE)
+    }
+
+    #[test]
+    fn verifies_a_valid_signature() {
+        assert!(verify_signature(b"test", &test_signature_base64(), &test_key_base64()).is_ok());
+    }
+
+    #[test]
+    fn rejects_tampered_payload() {
+        assert!(verify_signature(b"Test", &test_signature_base64(), &test_key_base64()).is_err());
+    }
+
+    #[test]
+    fn rejects_garbage_signature() {
+        assert!(verify_signature(b"test", "not-base64!!", &test_key_base64()).is_err());
+    }
 }

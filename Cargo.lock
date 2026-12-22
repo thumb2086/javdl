@@ -2328,6 +2328,7 @@ version = "0.1.4"
 dependencies = [
  "anyhow",
  "axum",
+ "base64 0.23.1",
  "getrandom 0.4.4",
  "javdl-core",
  "javdl-hls",
@@ -2335,7 +2336,9 @@ dependencies = [
  "javdl-metadata",
  "javdl-service",
  "javdl-subtitle",
+ "minisign-verify",
  "rmcp",
+ "semver",
  "serde",
  "serde_json",
  "tokio",
