@@ -516,6 +516,11 @@ impl SiteAdapter for MissAv {
         video_slug(url).is_some()
     }
 
+    /// 對照 `segment_worker_cap = 4`。
+    fn segment_worker_cap(&self) -> Option<usize> {
+        Some(4)
+    }
+
     fn matches_listing(&self, url: &Url) -> bool {
         if url.scheme() != "https" || !HOSTS.contains(&url.host_str().unwrap_or("")) {
             return false;

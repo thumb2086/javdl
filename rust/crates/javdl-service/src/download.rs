@@ -272,6 +272,8 @@ async fn download_direct_mp4(
 pub struct ResolvedSource {
     pub source: PlaybackSource,
     pub title: String,
+    /// 站點規定的分段 worker 上限。
+    pub worker_cap: Option<usize>,
 }
 
 /// 解析影片頁或 m3u8 網址，取得第一個可用的播放來源。
@@ -299,7 +301,11 @@ pub async fn resolve_source(client: &HttpClient, url: &Url) -> Result<ResolvedSo
             } else {
                 parsed.code.clone()
             };
-            Ok(ResolvedSource { source, title })
+            Ok(ResolvedSource {
+                source,
+                title,
+                worker_cap: adapter.segment_worker_cap(),
+            })
         }
         None => Ok(ResolvedSource {
             source: PlaybackSource::Hls {
@@ -307,6 +313,7 @@ pub async fn resolve_source(client: &HttpClient, url: &Url) -> Result<ResolvedSo
                 headers: Vec::new(),
             },
             title: default_name(url),
+            worker_cap: None,
         }),
     }
 }
@@ -322,7 +329,12 @@ pub async fn download<F>(
 where
     F: Fn(Progress),
 {
-    let ResolvedSource { source, title } = resolve_source(client, &request.url).await?;
+    let ResolvedSource {
+        source,
+        title,
+        worker_cap,
+    } = resolve_source(client, &request.url).await?;
+    let workers = request.workers.min(worker_cap.unwrap_or(usize::MAX)).max(1);
 
     let name = javdl_core::filename::sanitize_filename(&request.name.clone().unwrap_or(title));
     let name = if name.is_empty() {
@@ -341,7 +353,7 @@ where
                 headers,
                 &request.output,
                 &name,
-                request.workers,
+                workers,
                 request.quality,
                 context,
                 cancel,

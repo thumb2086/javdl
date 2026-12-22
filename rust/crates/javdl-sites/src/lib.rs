@@ -134,6 +134,11 @@ pub trait SiteAdapter: Send + Sync {
         Vec::new()
     }
 
+    /// 每部影片的分段 worker 上限（對照原版 `segment_worker_cap`）。
+    fn segment_worker_cap(&self) -> Option<usize> {
+        None
+    }
+
     /// 把 `Embed` 入口解析成真正的播放來源。
     ///
     /// 預設只回傳已解析的 HLS／MP4，忽略 Embed。
