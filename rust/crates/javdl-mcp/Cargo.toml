@@ -12,6 +12,7 @@ axum = "0.8"
 getrandom = "0.4"
 javdl-core = { path = "../javdl-core" }
 javdl-hls = { path = "../javdl-hls" }
+javdl-metadata = { path = "../javdl-metadata" }
 javdl-service = { path = "../javdl-service" }
 javdl-subtitle = { path = "../javdl-subtitle" }
 rmcp = { version = "3.16", features = ["transport-io", "transport-streamable-http-server"] }

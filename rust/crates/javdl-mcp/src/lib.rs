@@ -59,6 +59,12 @@ pub struct SubtitleArgs {
     pub base_name: Option<String>,
 }
 
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct UrlArgs {
+    /// 影片頁或列表頁網址。
+    pub url: String,
+}
+
 // ── Server ─────────────────────────────────────────────────────
 
 #[derive(Clone)]
@@ -164,6 +170,94 @@ impl JavdlMcp {
             )])),
             Err(error) => Ok(error_text(error.to_string())),
         }
+    }
+
+    #[tool(description = "列出站點列表頁的影片（標題與網址）")]
+    async fn browse_listing(
+        &self,
+        Parameters(args): Parameters<UrlArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let Ok(url) = Url::parse(&args.url) else {
+            return Ok(error_text(format!("網址無效: {}", args.url)));
+        };
+        match javdl_service::browse::browse(self.jobs.client(), &url).await {
+            Ok(result) => {
+                let lines: Vec<String> = result
+                    .items
+                    .iter()
+                    .map(|item| format!("{}\t{}", item.title, item.url))
+                    .collect();
+                Ok(CallToolResult::success(vec![ContentBlock::text(
+                    lines.join("\n"),
+                )]))
+            }
+            Err(error) => Ok(error_text(format!("{error:#}"))),
+        }
+    }
+
+    #[tool(description = "取得影片頁的 metadata（番號、標題、女優、片商、標籤等）")]
+    async fn video_metadata(
+        &self,
+        Parameters(args): Parameters<UrlArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let Ok(url) = Url::parse(&args.url) else {
+            return Ok(error_text(format!("網址無效: {}", args.url)));
+        };
+        let page = match self.jobs.client().get_bytes(&url, None).await {
+            Ok(page) => page,
+            Err(error) => return Ok(error_text(error.to_string())),
+        };
+        let html = String::from_utf8_lossy(&page.bytes);
+        match javdl_metadata::fetcher::parse_detail(page.final_url.as_str(), &html) {
+            Ok(metadata) => {
+                fn push_opt(lines: &mut Vec<String>, label: &str, value: Option<&str>) {
+                    if let Some(value) = value.filter(|value| !value.is_empty()) {
+                        lines.push(format!("{label}: {value}"));
+                    }
+                }
+                let mut lines = Vec::new();
+                push_opt(&mut lines, "番號", metadata.code.as_deref());
+                push_opt(&mut lines, "標題", metadata.title.as_deref());
+                push_opt(&mut lines, "封面", metadata.cover.as_deref());
+                if !metadata.actresses.is_empty() {
+                    lines.push(format!("女優: {}", metadata.actresses.join("、")));
+                }
+                push_opt(&mut lines, "片商", metadata.studio.as_deref());
+                push_opt(&mut lines, "導演", metadata.director.as_deref());
+                push_opt(&mut lines, "發行", metadata.release_date.as_deref());
+                push_opt(&mut lines, "系列", metadata.series.as_deref());
+                if !metadata.tags.is_empty() {
+                    lines.push(format!("標籤: {}", metadata.tags.join("、")));
+                }
+                push_opt(&mut lines, "片長", metadata.duration.as_deref());
+                Ok(CallToolResult::success(vec![ContentBlock::text(
+                    lines.join("\n"),
+                )]))
+            }
+            Err(error) => Ok(error_text(error.to_string())),
+        }
+    }
+
+    #[tool(description = "列出下載歷史")]
+    async fn list_history(
+        &self,
+        Parameters(_args): Parameters<EmptyArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let entries = self.jobs.history();
+        let text = entries
+            .iter()
+            .map(|entry| {
+                format!(
+                    "{} {} {} {}",
+                    entry.id,
+                    entry.state,
+                    entry.output.as_deref().unwrap_or("-"),
+                    entry.url
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
     }
 }
 
