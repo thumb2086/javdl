@@ -2,6 +2,7 @@
 //!
 //! CLI、桌面 App 與 MCP 都只呼叫這一層（ADR-010）。
 
+pub mod api;
 pub mod bookmarks;
 pub mod browse;
 pub mod download;

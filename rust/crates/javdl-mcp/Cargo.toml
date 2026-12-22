@@ -12,6 +12,7 @@ axum = "0.8"
 getrandom = "0.4"
 javdl-core = { path = "../javdl-core" }
 javdl-hls = { path = "../javdl-hls" }
+javdl-http = { path = "../javdl-http" }
 javdl-metadata = { path = "../javdl-metadata" }
 javdl-service = { path = "../javdl-service" }
 javdl-subtitle = { path = "../javdl-subtitle" }

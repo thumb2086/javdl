@@ -63,6 +63,7 @@
 - [x] 工具：`enqueue_download`、`job_status`、`list_jobs`、`cancel_job`、`fetch_subtitle`、`browse_listing`、`video_metadata`、`list_history`（共 8 個）。
 - [x] `javdl download`、`browse`、`subtitle` 子命令。
 - [x] 已註冊到 OpenCode 的 MCP 設定並實際呼叫成功。
+- [x] 單一服務架構：`javdl serve`（及桌面 App）提供本機 HTTP API（bearer token），MCP 可用 `--attach` 共用同一份工作狀態（2026-12-22 實測跨程序可見）。
 
 ## G. 字幕
 

@@ -151,6 +151,15 @@ pub enum ResolutionPreference {
 }
 
 impl ResolutionPreference {
+    /// 設定檔／API 用的字串（與 [`ResolutionPreference::parse`] 對稱）。
+    pub fn as_str(self) -> String {
+        match self {
+            Self::Highest => "highest".to_owned(),
+            Self::Lowest => "lowest".to_owned(),
+            Self::Target(target) => target.to_string(),
+        }
+    }
+
     /// 無效或空字串一律回退到 Highest（對照 `select_variant`）。
     pub fn parse(value: &str) -> Self {
         match value.trim().to_ascii_lowercase().as_str() {

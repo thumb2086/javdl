@@ -21,5 +21,5 @@ javdl-http = { path = "../crates/javdl-http" }
 javdl-mcp = { path = "../crates/javdl-mcp" }
 javdl-service = { path = "../crates/javdl-service" }
 javdl-subtitle = { path = "../crates/javdl-subtitle" }
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "net"] }
 url = "2"

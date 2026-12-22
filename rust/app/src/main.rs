@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 use clap::{Parser, Subcommand};
 use javdl_download::engine::Progress;
 use javdl_hls::ResolutionPreference;
@@ -59,6 +59,18 @@ enum Command {
         #[arg(long)]
         language: Option<String>,
     },
+    /// 啟動本機服務 API（GUI／CLI／MCP 共用的下載狀態來源）
+    Serve {
+        /// 連接埠（只綁 127.0.0.1）
+        #[arg(short, long, default_value_t = 8766)]
+        port: u16,
+        /// 下載輸出根目錄
+        #[arg(short, long, default_value = "./download")]
+        output: PathBuf,
+        /// 固定 token（預設每次隨機）
+        #[arg(long)]
+        token: Option<String>,
+    },
     /// 啟動 MCP server（stdio）
     Mcp {
         /// 下載輸出根目錄
@@ -70,6 +82,12 @@ enum Command {
         /// HTTP 連接埠（只在 --http 時使用）
         #[arg(long, default_value_t = 8765)]
         port: u16,
+        /// 連線到執行中的本機服務（例如 http://127.0.0.1:8766）
+        #[arg(long)]
+        attach: Option<String>,
+        /// 服務的 bearer token（與 --attach 搭配）
+        #[arg(long)]
+        token: Option<String>,
     },
 }
 
@@ -91,13 +109,36 @@ async fn main() -> Result<()> {
             name,
             language,
         } => subtitle_command(query, output, name, language).await,
-        Command::Mcp { output, http, port } => {
+        Command::Serve {
+            port,
+            output,
+            token,
+        } => serve_command(output, port, token).await,
+        Command::Mcp {
+            output,
+            http,
+            port,
+            attach,
+            token,
+        } => {
             let client = build_client()?;
             let jobs = javdl_service::jobs::JobManager::new(client, output);
             if http {
                 javdl_mcp::run_http(jobs, port).await
             } else {
-                javdl_mcp::run_stdio(jobs).await
+                let server =
+                    match (attach, token) {
+                        (Some(attach), Some(token)) => {
+                            let base = Url::parse(&attach)
+                                .with_context(|| format!("服務網址無效: {attach}"))?;
+                            let http_client = HttpClient::new(ClientOptions::default())?;
+                            javdl_mcp::JavdlMcp::new(jobs).with_remote(
+                                javdl_mcp::RemoteService::new(base, token, http_client),
+                            )
+                        }
+                        _ => javdl_mcp::JavdlMcp::new(jobs),
+                    };
+                javdl_mcp::run_stdio(server).await
             }
         }
     }
@@ -154,6 +195,30 @@ fn print_progress(progress: Progress) {
         progress.total,
         progress.bytes_per_second / 1024.0 / 1024.0
     );
+}
+
+async fn serve_command(output: PathBuf, port: u16, token: Option<String>) -> Result<()> {
+    use javdl_service::history::History;
+    use javdl_service::jobs::JobManager;
+
+    let client = build_client()?;
+    let jobs = JobManager::with_history(
+        client,
+        output,
+        Some(History::new(
+            javdl_config::config_path().with_file_name("history.jsonl"),
+        )),
+    );
+    let token = match token {
+        Some(token) => token,
+        None => javdl_service::api::random_token()
+            .map_err(|error| anyhow!(error))?
+            .to_string(),
+    };
+    println!("服務位址: http://127.0.0.1:{port}");
+    println!("Bearer token: {token}");
+    javdl_service::api::serve(jobs, token, port).await?;
+    Ok(())
 }
 
 async fn browse_command(raw_url: String) -> Result<()> {

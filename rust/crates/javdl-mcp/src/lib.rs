@@ -70,12 +70,82 @@ pub struct UrlArgs {
 #[derive(Clone)]
 pub struct JavdlMcp {
     jobs: JobManager,
+    /// 有值時，工作與歷史工具改走這個服務，與 GUI 共用狀態。
+    remote: Option<RemoteService>,
+}
+
+/// 連線到 `javdl serve`／桌面 App 提供的本機服務 API。
+#[derive(Clone)]
+pub struct RemoteService {
+    base: Url,
+    token: String,
+    http: javdl_http::HttpClient,
+}
+
+impl RemoteService {
+    pub fn new(base: Url, token: impl Into<String>, http: javdl_http::HttpClient) -> Self {
+        Self {
+            base,
+            token: token.into(),
+            http,
+        }
+    }
+
+    fn auth_headers(&self) -> Vec<(String, String)> {
+        vec![("Authorization".to_owned(), format!("Bearer {}", self.token))]
+    }
+
+    async fn get(&self, path: &str) -> Result<String, String> {
+        let url = self.base.join(path).map_err(|error| error.to_string())?;
+        self.http
+            .get_bytes_with_headers(&url, None, &self.auth_headers())
+            .await
+            .map(|downloaded| String::from_utf8_lossy(&downloaded.bytes).into_owned())
+            .map_err(|error| error.to_string())
+    }
+
+    async fn post(&self, path: &str, body: Option<String>) -> Result<String, String> {
+        let url = self.base.join(path).map_err(|error| error.to_string())?;
+        let mut headers = self.auth_headers();
+        if body.is_some() {
+            headers.push(("Content-Type".to_owned(), "application/json".to_owned()));
+        }
+        self.http
+            .request("POST", &url, &headers, body.as_deref().map(str::as_bytes))
+            .await
+            .map(|downloaded| String::from_utf8_lossy(&downloaded.bytes).into_owned())
+            .map_err(|error| error.to_string())
+    }
+
+    async fn enqueue(&self, request: &DownloadRequest) -> Result<String, String> {
+        let body = serde_json::json!({
+            "url": request.url.to_string(),
+            "name": request.name,
+            "workers": request.workers,
+            "quality": request.quality.as_str(),
+        })
+        .to_string();
+        let response = self.post("/jobs", Some(body)).await?;
+        let value: serde_json::Value =
+            serde_json::from_str(&response).map_err(|error| error.to_string())?;
+        value
+            .get("job_id")
+            .and_then(|id| id.as_str())
+            .map(str::to_owned)
+            .ok_or_else(|| "服務沒有回傳 job_id".to_owned())
+    }
 }
 
 #[tool_router]
 impl JavdlMcp {
     pub fn new(jobs: JobManager) -> Self {
-        Self { jobs }
+        Self { jobs, remote: None }
+    }
+
+    /// 工作與歷史工具改走遠端服務（GUI 或 `javdl serve`）。
+    pub fn with_remote(mut self, remote: RemoteService) -> Self {
+        self.remote = Some(remote);
+        self
     }
 
     #[tool(description = "把影片頁或 m3u8 網址加入下載佇列，立刻回傳 job id")]
@@ -93,10 +163,16 @@ impl JavdlMcp {
             workers: args.workers.unwrap_or(4).clamp(1, 16),
             quality: ResolutionPreference::parse(args.quality.as_deref().unwrap_or("highest")),
         };
-        let id = self.jobs.enqueue(request);
-        Ok(CallToolResult::success(vec![ContentBlock::text(
-            serde_json::json!({ "job_id": id }).to_string(),
-        )]))
+        let outcome = match &self.remote {
+            Some(remote) => remote.enqueue(&request).await,
+            None => Ok(self.jobs.enqueue(request)),
+        };
+        match outcome {
+            Ok(id) => Ok(CallToolResult::success(vec![ContentBlock::text(
+                serde_json::json!({ "job_id": id }).to_string(),
+            )])),
+            Err(error) => Ok(error_text(error)),
+        }
     }
 
     #[tool(description = "查詢單一工作狀態")]
@@ -104,11 +180,17 @@ impl JavdlMcp {
         &self,
         Parameters(args): Parameters<JobIdArgs>,
     ) -> Result<CallToolResult, McpError> {
-        match self.jobs.status(&args.job_id) {
-            Some(job) => Ok(CallToolResult::success(vec![ContentBlock::text(to_json(
-                &job,
-            ))])),
-            None => Ok(error_text(format!("找不到工作: {}", args.job_id))),
+        match &self.remote {
+            Some(remote) => match remote.get(&format!("/jobs/{}", args.job_id)).await {
+                Ok(body) => Ok(CallToolResult::success(vec![ContentBlock::text(body)])),
+                Err(error) => Ok(error_text(error)),
+            },
+            None => match self.jobs.status(&args.job_id) {
+                Some(job) => Ok(CallToolResult::success(vec![ContentBlock::text(to_json(
+                    &job,
+                ))])),
+                None => Ok(error_text(format!("找不到工作: {}", args.job_id))),
+            },
         }
     }
 
@@ -117,9 +199,15 @@ impl JavdlMcp {
         &self,
         Parameters(_args): Parameters<EmptyArgs>,
     ) -> Result<CallToolResult, McpError> {
-        Ok(CallToolResult::success(vec![ContentBlock::text(to_json(
-            &self.jobs.list(),
-        ))]))
+        match &self.remote {
+            Some(remote) => match remote.get("/jobs").await {
+                Ok(body) => Ok(CallToolResult::success(vec![ContentBlock::text(body)])),
+                Err(error) => Ok(error_text(error)),
+            },
+            None => Ok(CallToolResult::success(vec![ContentBlock::text(to_json(
+                &self.jobs.list(),
+            ))])),
+        }
     }
 
     #[tool(description = "取消工作；會在目前分段結束後停止")]
@@ -127,7 +215,19 @@ impl JavdlMcp {
         &self,
         Parameters(args): Parameters<JobIdArgs>,
     ) -> Result<CallToolResult, McpError> {
-        if self.jobs.cancel(&args.job_id) {
+        let cancelled = match &self.remote {
+            Some(remote) => {
+                match remote
+                    .post(&format!("/jobs/{}/cancel", args.job_id), None)
+                    .await
+                {
+                    Ok(body) => body.contains("true"),
+                    Err(error) => return Ok(error_text(error)),
+                }
+            }
+            None => self.jobs.cancel(&args.job_id),
+        };
+        if cancelled {
             Ok(CallToolResult::success(vec![ContentBlock::text(format!(
                 "已請求取消 {}",
                 args.job_id
@@ -243,20 +343,27 @@ impl JavdlMcp {
         &self,
         Parameters(_args): Parameters<EmptyArgs>,
     ) -> Result<CallToolResult, McpError> {
-        let entries = self.jobs.history();
-        let text = entries
-            .iter()
-            .map(|entry| {
-                format!(
-                    "{} {} {} {}",
-                    entry.id,
-                    entry.state,
-                    entry.output.as_deref().unwrap_or("-"),
-                    entry.url
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
+        let text = match &self.remote {
+            Some(remote) => match remote.get("/history").await {
+                Ok(body) => body,
+                Err(error) => return Ok(error_text(error)),
+            },
+            None => self
+                .jobs
+                .history()
+                .iter()
+                .map(|entry| {
+                    format!(
+                        "{} {} {} {}",
+                        entry.id,
+                        entry.state,
+                        entry.output.as_deref().unwrap_or("-"),
+                        entry.url
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+        };
         Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
     }
 }
@@ -279,8 +386,8 @@ fn error_text(message: String) -> CallToolResult {
 }
 
 /// 以 stdio 執行 MCP server（stdout 是 JSON-RPC 通道，不可印其他東西）。
-pub async fn run_stdio(jobs: JobManager) -> anyhow::Result<()> {
-    let service = JavdlMcp::new(jobs).serve(rmcp::transport::stdio()).await?;
+pub async fn run_stdio(server: JavdlMcp) -> anyhow::Result<()> {
+    let service = server.serve(rmcp::transport::stdio()).await?;
     service.waiting().await?;
     Ok(())
 }

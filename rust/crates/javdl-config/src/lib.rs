@@ -35,6 +35,8 @@ pub struct AppConfig {
     pub update_endpoint: Option<String>,
     /// 下載速度上限（KB/s）；0 表示不限。
     pub speed_limit_kbps: u64,
+    /// 本機服務 API 的 bearer token（桌面 App 第一次啟動時自動產生）。
+    pub service_token: Option<String>,
     pub subtitle: SubtitleConfig,
 }
 
@@ -49,6 +51,7 @@ impl Default for AppConfig {
             cf_overrides: BTreeMap::new(),
             update_endpoint: None,
             speed_limit_kbps: 0,
+            service_token: None,
             subtitle: SubtitleConfig::default(),
         }
     }

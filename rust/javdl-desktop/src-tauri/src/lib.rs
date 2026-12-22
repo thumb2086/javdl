@@ -695,7 +695,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
-            let config = AppConfig::load(&javdl_config::config_path())
+            let mut config = AppConfig::load(&javdl_config::config_path())
                 .unwrap_or_else(|error| {
                     eprintln!("讀取設定失敗，使用預設值: {error}");
                     AppConfig::default()
@@ -735,6 +735,24 @@ pub fn run() {
             .map_err(|error| format!("載入監控設定失敗: {error}"))?;
             let watcher_loop = watcher.clone();
             tauri::async_runtime::spawn(async move { watcher_loop.run().await });
+            // 本機服務 API：讓 CLI／MCP 與 GUI 共用同一份下載狀態。
+            let service_token = match config.service_token.clone() {
+                Some(token) if !token.trim().is_empty() => token,
+                _ => {
+                    let token = javdl_service::api::random_token()
+                        .map_err(|error| error.to_string())?
+                        .to_string();
+                    config.service_token = Some(token.clone());
+                    let _ = config.save(&javdl_config::config_path());
+                    token
+                }
+            };
+            let api_jobs = jobs.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(error) = javdl_service::api::serve(api_jobs, service_token, 8766).await {
+                    eprintln!("本機服務 API 無法啟動（可能已有其他實例）: {error}");
+                }
+            });
             let preview = tauri::async_runtime::block_on(javdl_preview::PreviewServer::start(
                 jobs.client().clone(),
             ))
