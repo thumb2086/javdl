@@ -48,6 +48,8 @@ jobs:
             "版本 $env:VERSION 已存在，略過。"
             "SKIP_PUBLISH=1" | Out-File -FilePath $env:GITHUB_ENV -Append
           }
+          # npm view 查無版本時會回非 0，但這不是錯誤。
+          exit 0
 
       - uses: Swatinem/rust-cache@v2
         if: env.SKIP_PUBLISH != '1'
