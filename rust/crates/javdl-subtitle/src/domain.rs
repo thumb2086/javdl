@@ -16,6 +16,7 @@
 //! - Python 的 `parse_srt` 保留原始序號與時間軸字串；這裡解析成結構化的 cue。
 
 use std::fmt;
+use std::path::Path;
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -188,6 +189,10 @@ pub enum SubtitleError {
     TimeOutOfRange { cue_index: usize, offset_ms: i64 },
     /// 不是 WebVTT：缺少 `WEBVTT` 標頭。
     MissingWebVttHeader,
+    /// 不是有效的 ASS／SSA：缺少 `[Events]` 或 `Format`。
+    InvalidAss { reason: String },
+    /// 讀寫字幕檔失敗。
+    Io(String),
     /// 位元組不是 UTF-8，或不是合法的 UTF-16。
     UnsupportedEncoding,
 }
@@ -230,6 +235,8 @@ impl fmt::Display for SubtitleError {
                 "第 {cue_index} 個 cue 平移 {offset_ms}ms 後超出可表示範圍"
             ),
             Self::MissingWebVttHeader => formatter.write_str("不是 WebVTT：缺少 WEBVTT 標頭"),
+            Self::InvalidAss { reason } => write!(formatter, "不是有效的 ASS／SSA：{reason}"),
+            Self::Io(message) => write!(formatter, "讀寫字幕檔失敗：{message}"),
             Self::UnsupportedEncoding => formatter.write_str("字幕位元組不是 UTF-8 或 UTF-16"),
         }
     }
@@ -1167,11 +1174,115 @@ fn language_key(tag: &str) -> String {
     nfkc_subset(tag).trim().to_lowercase().replace('_', "-")
 }
 
+// ── ASS / SSA ─────────────────────────────────────────────────
+
+impl SubtitleTrack {
+    /// 解析 ASS／SSA 的 `[Events]` 區塊。
+    ///
+    /// 對照原版 `parse_ass`：只取 `Dialogue:` 行，欄位順序依 `Format:` 決定；
+    /// 文字會去掉 `{...}` 覆寫碼，`\N`／`\n` 轉成換行、`\h` 轉成空白。
+    ///
+    /// 時間 `H:MM:SS.cc` 的百分之一秒由 [`parse_timestamp`] 補成毫秒處理。
+    pub fn from_ass(text: &str) -> Result<Self, SubtitleError> {
+        let normalized = normalize_newlines(strip_bom(text));
+        let mut in_events = false;
+        let mut fields: Vec<String> = Vec::new();
+        let mut cues = Vec::new();
+        for line in normalized.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with('[') && trimmed.ends_with(']') {
+                in_events = trimmed.eq_ignore_ascii_case("[Events]");
+                continue;
+            }
+            if !in_events {
+                continue;
+            }
+            if let Some(rest) = trimmed.strip_prefix("Format:") {
+                fields = rest
+                    .split(',')
+                    .map(|field| field.trim().to_ascii_lowercase())
+                    .collect();
+                continue;
+            }
+            let Some(rest) = trimmed.strip_prefix("Dialogue:") else {
+                continue;
+            };
+            if fields.is_empty() {
+                return Err(SubtitleError::InvalidAss {
+                    reason: "Dialogue 出現在 Format 之前".to_owned(),
+                });
+            }
+            // Text 是最後一欄，可能含有逗號，所以限制切的段數。
+            let values: Vec<&str> = rest.splitn(fields.len(), ',').collect();
+            if values.len() < fields.len() {
+                continue;
+            }
+            let field = |name: &str| {
+                fields
+                    .iter()
+                    .position(|field| field == name)
+                    .and_then(|index| values.get(index).copied())
+            };
+            let (Some(start), Some(end), Some(raw_text)) =
+                (field("start"), field("end"), field("text"))
+            else {
+                return Err(SubtitleError::InvalidAss {
+                    reason: "Format 缺少 Start、End 或 Text 欄位".to_owned(),
+                });
+            };
+            let start = parse_timestamp(start)?;
+            let end = parse_timestamp(end)?;
+            if end < start {
+                continue;
+            }
+            let text = clean_ass_text(raw_text);
+            if text.is_empty() {
+                continue;
+            }
+            cues.push(Cue { start, end, text });
+        }
+        if fields.is_empty() {
+            return Err(SubtitleError::InvalidAss {
+                reason: "缺少 [Events] 區塊或 Format 行".to_owned(),
+            });
+        }
+        Ok(Self { cues })
+    }
+}
+
+/// 去掉 ASS 覆寫碼並轉換 `\N`、`\n`、`\h`。
+fn clean_ass_text(text: &str) -> String {
+    let mut output = String::with_capacity(text.len());
+    let mut in_override = false;
+    let mut characters = text.chars().peekable();
+    while let Some(character) = characters.next() {
+        match character {
+            '{' => in_override = true,
+            '}' => in_override = false,
+            _ if in_override => {}
+            '\\' => match characters.peek() {
+                Some('N') | Some('n') => {
+                    characters.next();
+                    output.push('\n');
+                }
+                Some('h') => {
+                    characters.next();
+                    output.push(' ');
+                }
+                _ => output.push(character),
+            },
+            _ => output.push(character),
+        }
+    }
+    normalize_text(&output)
+}
+
 // ── 位元組解碼 ──────────────────────────────────────────────────
 
-/// 把字幕位元組解成字串：UTF-8（可帶 BOM）、UTF-16 LE/BE（依 BOM）。
+/// 把字幕位元組解成字串：UTF-8（可帶 BOM）、UTF-16 LE/BE（依 BOM），
+/// 否則依序嘗試 Shift_JIS、GBK、Big5，最後以 Windows-1252 收尾。
 ///
-/// 舊式編碼（Shift_JIS、GBK、Big5 等）不在領域層處理，請呼叫端先解碼。
+/// 舊式編碼的順序對照原版 `parser.py`（shift_jis → gbk → gb2312 → big5 → latin1）。
 pub fn decode_subtitle_bytes(bytes: &[u8]) -> Result<String, SubtitleError> {
     if let Some(rest) = bytes.strip_prefix(&[0xff, 0xfe]) {
         return decode_utf16(rest, u16::from_le_bytes);
@@ -1180,7 +1291,42 @@ pub fn decode_subtitle_bytes(bytes: &[u8]) -> Result<String, SubtitleError> {
         return decode_utf16(rest, u16::from_be_bytes);
     }
     let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes);
-    String::from_utf8(bytes.to_vec()).map_err(|_| SubtitleError::UnsupportedEncoding)
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return Ok(text.to_owned());
+    }
+    for encoding in [encoding_rs::SHIFT_JIS, encoding_rs::GBK, encoding_rs::BIG5] {
+        let (text, _, had_errors) = encoding.decode(bytes);
+        if !had_errors {
+            return Ok(text.into_owned());
+        }
+    }
+    // Windows-1252 對任何位元組都能解，作為最後的後備。
+    let (text, _, _) = encoding_rs::WINDOWS_1252.decode(bytes);
+    Ok(text.into_owned())
+}
+
+/// 讀取本機字幕檔：自動判斷編碼與格式（SRT／VTT／ASS／SSA）。
+pub fn load_subtitle_file(path: &Path) -> Result<SubtitleTrack, SubtitleError> {
+    let bytes = std::fs::read(path).map_err(|error| SubtitleError::Io(error.to_string()))?;
+    let text = decode_subtitle_bytes(&bytes)?;
+    let extension = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(|extension| extension.to_ascii_lowercase());
+    match extension.as_deref() {
+        Some("ass" | "ssa") => SubtitleTrack::from_ass(&text),
+        Some("vtt") => SubtitleTrack::from_vtt(&text),
+        Some("srt") => SubtitleTrack::from_srt(&text),
+        _ => {
+            if text.trim_start().starts_with("WEBVTT") {
+                SubtitleTrack::from_vtt(&text)
+            } else if text.contains("[Events]") {
+                SubtitleTrack::from_ass(&text)
+            } else {
+                SubtitleTrack::from_srt(&text)
+            }
+        }
+    }
 }
 
 fn decode_utf16(bytes: &[u8], convert: fn([u8; 2]) -> u16) -> Result<String, SubtitleError> {
@@ -2029,11 +2175,14 @@ mod tests {
     }
 
     #[test]
-    fn decode_subtitle_bytes_rejects_invalid() {
-        assert_eq!(
-            expect_err(decode_subtitle_bytes(&[0x80])),
-            SubtitleError::UnsupportedEncoding
-        );
+    fn decode_subtitle_bytes_falls_back_to_legacy_encodings() {
+        // 非 UTF-8 的位元組不再失敗：最後有 Windows-1252 後備（對照原版 latin1）。
+        let text = ok(decode_subtitle_bytes(&[0x80]));
+        assert!(!text.is_empty());
+        assert!(decode_subtitle_bytes(&[0x81, 0x82, 0x83]).is_ok());
+        // Shift_JIS 優先嘗試，所以日文 Shift_JIS 能正確還原。
+        let (sjis, _, _) = encoding_rs::SHIFT_JIS.encode("日本語の字幕");
+        assert_eq!(ok(decode_subtitle_bytes(&sjis)), "日本語の字幕");
         assert_eq!(
             expect_err(decode_subtitle_bytes(&[0xff, 0xfe, 0x41])),
             SubtitleError::UnsupportedEncoding
@@ -2042,5 +2191,38 @@ mod tests {
             expect_err(decode_subtitle_bytes(&[0xff, 0xfe, 0x00, 0xd8])),
             SubtitleError::UnsupportedEncoding
         );
+    }
+
+    #[test]
+    fn parses_ass_dialogue_lines() {
+        let ass = "[Script Info]\nTitle: 測試\n\n[Events]\n\
+             Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+             Dialogue: 0,0:00:01.00,0:00:03.50,Default,,0,0,0,,{\\an8}Hello\\Nworld\n\
+             Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,Second, with comma\n\
+             Comment: 0,0:00:07.00,0:00:08.00,Default,,0,0,0,,ignored\n";
+        let track = SubtitleTrack::from_ass(ass).unwrap();
+        assert_eq!(track.cues.len(), 2);
+        assert_eq!(track.cues[0].text, "Hello\nworld");
+        assert_eq!(track.cues[0].start, Duration::from_millis(1000));
+        assert_eq!(track.cues[0].end, Duration::from_millis(3500));
+        assert_eq!(track.cues[1].text, "Second, with comma");
+    }
+
+    #[test]
+    fn rejects_ass_without_events() {
+        assert!(matches!(
+            SubtitleTrack::from_ass("[Script Info]\nTitle: x"),
+            Err(SubtitleError::InvalidAss { .. })
+        ));
+    }
+
+    #[test]
+    fn loads_a_local_subtitle_file() {
+        let path = std::env::temp_dir().join(format!("javdl-subtitle-{}.srt", std::process::id()));
+        std::fs::write(&path, "1\n00:00:01,000 --> 00:00:02,000\n你好\n").unwrap();
+        let track = load_subtitle_file(&path).unwrap();
+        assert_eq!(track.cues.len(), 1);
+        assert_eq!(track.cues[0].text, "你好");
+        let _ = std::fs::remove_file(&path);
     }
 }

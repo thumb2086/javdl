@@ -8,6 +8,7 @@ description = "字幕：領域模型、線上字幕庫、LLM 翻譯與流程"
 
 [dependencies]
 base64 = "0.23"
+encoding_rs = "0.8"
 fancy-regex = "0.16"
 javdl-http = { path = "../javdl-http" }
 serde = { version = "1", features = ["derive"] }

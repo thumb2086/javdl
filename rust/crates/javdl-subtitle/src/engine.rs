@@ -12,7 +12,10 @@ use std::path::{Path, PathBuf};
 
 use javdl_http::HttpClient;
 
-use crate::domain::{Cue, SubtitleTrack, WriteOptions, decode_subtitle_bytes};
+use crate::domain::{
+    Cue, SubtitleTrack, WriteOptions, decode_subtitle_bytes, postprocess_english,
+    postprocess_taiwan,
+};
 use crate::llm::{HttpTransport, LanguagePair, LlmSettings, TranslateHooks, translate_cues};
 use crate::providers::{Provider, SubtitlePayload, default_providers, find_provider, search_all};
 
@@ -192,7 +195,48 @@ pub async fn translate_track(
     )
     .await
     .map_err(|error| EngineError::Llm(error.to_string()))?;
-    align_translated(track, result.translations)
+    let mut translated = align_translated(track, result.translations)?;
+    // 對照原版：翻譯後依目標語言做台灣繁中／英文後處理。
+    let target_language = target.trim().to_ascii_lowercase();
+    let postprocess: fn(&str) -> String = if target_language.starts_with("zh") {
+        postprocess_taiwan
+    } else if target_language.starts_with("en") {
+        postprocess_english
+    } else {
+        return Ok(translated);
+    };
+    for cue in &mut translated.cues {
+        cue.text = postprocess(&cue.text);
+    }
+    Ok(translated)
+}
+
+/// 翻譯本機字幕檔並寫出（CLI 與 MCP 共用）。
+///
+/// 未指定 `output` 時寫到來源同目錄的 `{檔名}.{target}.srt`，回傳實際寫出的路徑。
+pub async fn translate_file(
+    client: &HttpClient,
+    path: &Path,
+    output: Option<&Path>,
+    settings: &LlmSettings,
+    api_key: &str,
+    source: &str,
+    target: &str,
+) -> Result<PathBuf, EngineError> {
+    let track = crate::domain::load_subtitle_file(path)?;
+    let translated = translate_track(client, &track, settings, api_key, source, target).await?;
+    let output = match output {
+        Some(path) => path.to_path_buf(),
+        None => {
+            let stem = path
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "subtitle".to_owned());
+            path.with_file_name(format!("{stem}.{target}.srt"))
+        }
+    };
+    write_track(&translated, &output, WriteOptions::default())?;
+    Ok(output)
 }
 
 // ── 輸出 ───────────────────────────────────────────────────────

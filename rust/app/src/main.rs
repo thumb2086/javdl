@@ -62,6 +62,32 @@ enum Command {
         #[arg(long)]
         language: Option<String>,
     },
+    /// 用 LLM 翻譯本機字幕檔（SRT／VTT／ASS）
+    Translate {
+        /// 字幕檔路徑
+        path: PathBuf,
+        /// 目標語言
+        #[arg(long, default_value = "zh-TW")]
+        target: String,
+        /// 來源語言
+        #[arg(long, default_value = "ja")]
+        source: String,
+        /// LLM 供應商（openai、anthropic、gemini、deepseek、ollama、openai-compatible）
+        #[arg(long, default_value = "openai")]
+        provider: String,
+        /// 模型名稱
+        #[arg(long)]
+        model: Option<String>,
+        /// API key（也可用環境變數 JAVDL_LLM_API_KEY）
+        #[arg(long)]
+        api_key: Option<String>,
+        /// 自訂端點（Ollama／OpenAI 相容服務）
+        #[arg(long)]
+        endpoint: Option<String>,
+        /// 輸出檔（預設與來源同名，加上目標語言）
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
     /// 啟動本機服務 API（GUI／CLI／MCP 共用的下載狀態來源）
     Serve {
         /// 連接埠（只綁 127.0.0.1）
@@ -112,6 +138,21 @@ async fn main() -> Result<()> {
             name,
             language,
         } => subtitle_command(query, output, name, language).await,
+        Command::Translate {
+            path,
+            target,
+            source,
+            provider,
+            model,
+            api_key,
+            endpoint,
+            output,
+        } => {
+            translate_command(
+                path, target, source, provider, model, api_key, endpoint, output,
+            )
+            .await
+        }
         Command::Serve {
             port,
             output,
@@ -302,5 +343,55 @@ async fn subtitle_command(
         outcome.provider,
         outcome.language
     );
+    Ok(())
+}
+
+/// 用 LLM 翻譯本機字幕檔。
+#[allow(clippy::too_many_arguments)]
+async fn translate_command(
+    path: PathBuf,
+    target: String,
+    source: String,
+    provider: String,
+    model: Option<String>,
+    api_key: Option<String>,
+    endpoint: Option<String>,
+    output: Option<PathBuf>,
+) -> Result<()> {
+    use javdl_subtitle::engine::translate_file;
+    use javdl_subtitle::llm::{LlmProvider, LlmSettings};
+
+    let provider = LlmProvider::from_id(&provider).map_err(|error| anyhow!("{error}"))?;
+    let model = match model.or_else(|| provider.default_model().map(str::to_owned)) {
+        Some(model) => model,
+        None => return Err(anyhow!("openai-compatible 需要 --model")),
+    };
+    let mut settings = LlmSettings::active(provider, model.clone());
+    if let Some(endpoint) = endpoint {
+        settings.base_url = endpoint;
+    }
+    let api_key = api_key
+        .or_else(|| std::env::var("JAVDL_LLM_API_KEY").ok())
+        .unwrap_or_default();
+
+    println!(
+        "使用 {} / {} 翻譯（{} → {}）…",
+        provider.id(),
+        model,
+        source,
+        target
+    );
+    let client = build_client()?;
+    let written = translate_file(
+        &client,
+        &path,
+        output.as_deref(),
+        &settings,
+        &api_key,
+        &source,
+        &target,
+    )
+    .await?;
+    println!("已寫出: {}", written.display());
     Ok(())
 }

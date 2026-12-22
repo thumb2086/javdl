@@ -207,6 +207,43 @@ async function fetchSubtitle(): Promise<void> {
 
 subtitleButton.addEventListener("click", () => void fetchSubtitle());
 
+// ── 字幕翻譯（LLM） ─────────────────────────────────────────
+
+const translatePath = document.querySelector<HTMLInputElement>("#translate-path")!;
+const translateProvider = document.querySelector<HTMLSelectElement>("#translate-provider")!;
+const translateTarget = document.querySelector<HTMLSelectElement>("#translate-target")!;
+const translateModel = document.querySelector<HTMLInputElement>("#translate-model")!;
+const translateKey = document.querySelector<HTMLInputElement>("#translate-key")!;
+const translateEndpoint = document.querySelector<HTMLInputElement>("#translate-endpoint")!;
+const translateButton = document.querySelector<HTMLButtonElement>("#translate-button")!;
+const translateMessage = document.querySelector<HTMLElement>("#translate-message")!;
+
+translateButton.addEventListener("click", async () => {
+  const path = translatePath.value.trim();
+  if (!path) {
+    translateMessage.textContent = "請先輸入字幕檔路徑";
+    return;
+  }
+  translateButton.disabled = true;
+  translateMessage.textContent = "翻譯中…";
+  try {
+    const written = await invoke<string>("translate_subtitle", {
+      path,
+      provider: translateProvider.value,
+      model: translateModel.value.trim() || null,
+      apiKey: translateKey.value || null,
+      target: translateTarget.value,
+      source: null,
+      endpoint: translateEndpoint.value.trim() || null,
+    });
+    translateMessage.textContent = `已寫出 ${written}`;
+  } catch (error) {
+    translateMessage.textContent = String(error);
+  } finally {
+    translateButton.disabled = false;
+  }
+});
+
 function renderJob(job: JobSnapshot): HTMLElement {
   const card = document.createElement("article");
   card.className = `job ${job.state}`;

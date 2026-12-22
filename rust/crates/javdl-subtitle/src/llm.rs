@@ -109,6 +109,20 @@ impl LlmProvider {
         }
     }
 
+    /// 常見的預設模型（CLI／MCP 省略 model 時使用）。
+    ///
+    /// [`LlmProvider::OpenAiCompatible`] 沒有預設值，必須由使用者指定。
+    pub fn default_model(self) -> Option<&'static str> {
+        match self {
+            Self::OpenAi => Some("gpt-4o-mini"),
+            Self::Anthropic => Some("claude-3-5-haiku-latest"),
+            Self::Gemini => Some("gemini-2.0-flash"),
+            Self::DeepSeek => Some("deepseek-chat"),
+            Self::Ollama => Some("llama3.1"),
+            Self::OpenAiCompatible => None,
+        }
+    }
+
     /// 是否需要 API key；本機 Ollama 與自訂相容服務可以免 key。
     pub fn requires_api_key(self) -> bool {
         !matches!(self, Self::Ollama | Self::OpenAiCompatible)
@@ -1144,8 +1158,8 @@ impl Default for LanguagePair<'_> {
 /// 取消檢查與進度回報。
 #[derive(Default)]
 pub struct TranslateHooks<'a> {
-    pub cancel: Option<&'a dyn Fn() -> bool>,
-    pub progress: Option<&'a mut dyn FnMut(usize, usize)>,
+    pub cancel: Option<&'a (dyn Fn() -> bool + Send + Sync)>,
+    pub progress: Option<&'a mut (dyn FnMut(usize, usize) + Send)>,
 }
 
 /// 傳輸層回傳的 HTTP 結果。
@@ -1212,7 +1226,7 @@ impl LlmTransport for HttpTransport<'_> {
     }
 }
 
-fn check_cancelled(cancel: Option<&dyn Fn() -> bool>) -> Result<(), LlmError> {
+fn check_cancelled(cancel: Option<&(dyn Fn() -> bool + Send + Sync)>) -> Result<(), LlmError> {
     if cancel.is_some_and(|check| check()) {
         return Err(LlmError::new(LlmErrorKind::Cancelled, "LLM 翻譯已取消"));
     }
@@ -1226,7 +1240,7 @@ fn wait_before_retry(
     settings: &LlmSettings,
     attempt: u32,
     retry_after: Option<&str>,
-    cancel: Option<&dyn Fn() -> bool>,
+    cancel: Option<&(dyn Fn() -> bool + Send + Sync)>,
 ) -> Result<(), LlmError> {
     let deadline = Instant::now() + retry_delay(settings, attempt, retry_after);
     loop {
@@ -1244,7 +1258,7 @@ async fn send_with_retries<T: LlmTransport>(
     transport: &T,
     request: &RequestParts,
     settings: &LlmSettings,
-    cancel: Option<&dyn Fn() -> bool>,
+    cancel: Option<&(dyn Fn() -> bool + Send + Sync)>,
 ) -> Result<Vec<u8>, LlmError> {
     let provider = settings.provider;
     let attempts = settings.max_retries.saturating_add(1);
@@ -2391,9 +2405,11 @@ mod tests {
         let mut settings = settings(LlmProvider::OpenAi);
         settings.batch_size = 2;
         let cues = vec!["a".to_owned(), "b".to_owned(), "c".to_owned()];
-        let progress = RefCell::new(Vec::new());
+        let progress = std::sync::Mutex::new(Vec::new());
         {
-            let mut record = |completed, total| progress.borrow_mut().push((completed, total));
+            let mut record = |completed, total| {
+                progress.lock().unwrap().push((completed, total));
+            };
             let hooks = TranslateHooks {
                 cancel: None,
                 progress: Some(&mut record),
@@ -2410,7 +2426,7 @@ mod tests {
                 .await,
             );
         }
-        assert_eq!(progress.into_inner(), vec![(2, 3), (3, 3)]);
+        assert_eq!(progress.into_inner().unwrap(), vec![(2, 3), (3, 3)]);
     }
 
     #[tokio::test]

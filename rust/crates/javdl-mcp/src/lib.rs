@@ -74,6 +74,26 @@ pub struct BrowseArgs {
     pub page: Option<u32>,
 }
 
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct TranslateArgs {
+    /// 字幕檔路徑（SRT／VTT／ASS）。
+    pub path: String,
+    /// 目標語言（預設 zh-TW）。
+    pub target: Option<String>,
+    /// 來源語言（預設 ja）。
+    pub source: Option<String>,
+    /// LLM 供應商：openai、anthropic、gemini、deepseek、ollama、openai-compatible。
+    pub provider: Option<String>,
+    /// 模型名稱。
+    pub model: Option<String>,
+    /// API key（未給時讀環境變數 JAVDL_LLM_API_KEY）。
+    pub api_key: Option<String>,
+    /// 自訂端點（Ollama／OpenAI 相容服務）。
+    pub endpoint: Option<String>,
+    /// 輸出檔路徑（預設為來源同目錄的 {檔名}.{目標語言}.srt）。
+    pub output: Option<String>,
+}
+
 // ── Server ─────────────────────────────────────────────────────
 
 #[derive(Clone)]
@@ -277,6 +297,54 @@ impl JavdlMcp {
                 })
                 .to_string(),
             )])),
+            Err(error) => Ok(error_text(error.to_string())),
+        }
+    }
+
+    #[tool(description = "用 LLM 翻譯本機字幕檔（SRT／VTT／ASS），輸出新的 SRT")]
+    async fn translate_subtitle(
+        &self,
+        Parameters(args): Parameters<TranslateArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        use javdl_subtitle::llm::{LlmProvider, LlmSettings};
+
+        let provider = match LlmProvider::from_id(args.provider.as_deref().unwrap_or("openai")) {
+            Ok(provider) => provider,
+            Err(error) => return Ok(error_text(format!("{error}"))),
+        };
+        let model = match args
+            .model
+            .or_else(|| provider.default_model().map(str::to_owned))
+        {
+            Some(model) => model,
+            None => return Ok(error_text("openai-compatible 需要 model".to_owned())),
+        };
+        let mut settings = LlmSettings::active(provider, model);
+        if let Some(endpoint) = args.endpoint {
+            settings.base_url = endpoint;
+        }
+        let api_key = args
+            .api_key
+            .or_else(|| std::env::var("JAVDL_LLM_API_KEY").ok())
+            .unwrap_or_default();
+        let target = args.target.unwrap_or_else(|| "zh-TW".to_owned());
+        let source = args.source.unwrap_or_else(|| "ja".to_owned());
+        let output = args.output.map(std::path::PathBuf::from);
+        match javdl_subtitle::engine::translate_file(
+            self.jobs.client(),
+            std::path::Path::new(&args.path),
+            output.as_deref(),
+            &settings,
+            &api_key,
+            &source,
+            &target,
+        )
+        .await
+        {
+            Ok(written) => Ok(CallToolResult::success(vec![ContentBlock::text(format!(
+                "已寫出: {}",
+                written.display()
+            ))])),
             Err(error) => Ok(error_text(error.to_string())),
         }
     }

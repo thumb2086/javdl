@@ -249,6 +249,44 @@ fn list_history(state: State<'_, AppState>) -> Vec<javdl_service::history::Histo
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn translate_subtitle(
+    state: State<'_, AppState>,
+    path: String,
+    provider: String,
+    model: Option<String>,
+    api_key: Option<String>,
+    target: String,
+    source: Option<String>,
+    endpoint: Option<String>,
+) -> Result<String, String> {
+    use javdl_subtitle::llm::{LlmProvider, LlmSettings};
+
+    let provider = LlmProvider::from_id(&provider).map_err(|error| error.to_string())?;
+    let model = match model.or_else(|| provider.default_model().map(str::to_owned)) {
+        Some(model) => model,
+        None => return Err("openai-compatible 需要模型名稱".to_owned()),
+    };
+    let mut settings = LlmSettings::active(provider, model);
+    if let Some(endpoint) = endpoint.filter(|value| !value.trim().is_empty()) {
+        settings.base_url = endpoint;
+    }
+    let source = source.unwrap_or_else(|| "ja".to_owned());
+    let written = javdl_subtitle::engine::translate_file(
+        state.jobs.client(),
+        std::path::Path::new(&path),
+        None,
+        &settings,
+        &api_key.unwrap_or_default(),
+        &source,
+        &target,
+    )
+    .await
+    .map_err(|error| error.to_string())?;
+    Ok(written.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
 async fn browse_page(
     state: State<'_, AppState>,
     url: String,
@@ -806,6 +844,7 @@ pub fn run() {
             clear_finished_jobs,
             get_settings,
             fetch_subtitle,
+            translate_subtitle,
             list_history,
             clear_history,
             browse_page,
