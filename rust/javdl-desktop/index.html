@@ -45,7 +45,8 @@
       <section class="panel active" data-panel="browse">
         <div class="toolbar">
           <div class="site-pills">
-            <button type="button" class="chip active" data-site="JableTV">JableTV</button>
+            <button type="button" class="chip" data-site="ALL">全部站點</button>
+          <button type="button" class="chip active" data-site="JableTV">JableTV</button>
             <button type="button" class="chip" data-site="MissAV">MissAV</button>
             <button type="button" class="chip" data-site="Hanime1">Hanime1</button>
             <button type="button" class="chip" data-site="Huangguo">Huangguo</button>
@@ -364,6 +365,52 @@
             自動偵測剪貼簿中的影片網址
           </label>
           <p class="hint">代理與下載目錄變更在重新啟動後生效。</p>
+
+          <h3 class="subheading">字幕與 AI 翻譯</h3>
+          <div class="row">
+            <label class="field">
+              <span>字幕功能</span>
+              <select id="settings-subtitle-enabled">
+                <option value="on">開啟</option>
+                <option value="off">關閉</option>
+              </select>
+            </label>
+            <label class="field grow">
+              <span>字幕語言（逗號分隔）</span>
+              <input id="settings-subtitle-languages" type="text" placeholder="ja,zh-TW" />
+            </label>
+            <label class="field">
+              <span>翻譯方式</span>
+              <select id="settings-subtitle-translation">
+                <option value="local">本機</option>
+                <option value="llm">LLM</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>翻譯供應商</span>
+              <select id="settings-subtitle-provider">
+                <option value="openai">OpenAI</option>
+                <option value="anthropic">Anthropic</option>
+                <option value="gemini">Gemini</option>
+                <option value="deepseek">DeepSeek</option>
+                <option value="ollama">Ollama（本機）</option>
+                <option value="openai-compatible">OpenAI 相容</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>翻譯模型</span>
+              <input id="settings-subtitle-model" type="text" placeholder="預設依供應商" />
+            </label>
+            <label class="field">
+              <span>目標語言</span>
+              <select id="settings-subtitle-target">
+                <option value="zh-TW">繁體中文</option>
+                <option value="zh-CN">簡體中文</option>
+                <option value="en">英文</option>
+                <option value="ja">日文</option>
+              </select>
+            </label>
+          </div>
 
           <h3 class="subheading">Cloudflare clearance</h3>
           <div class="row">

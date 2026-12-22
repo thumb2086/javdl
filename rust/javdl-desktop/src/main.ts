@@ -61,6 +61,12 @@ const settingsConcurrent = document.querySelector<HTMLInputElement>("#settings-c
 const settingsQuality = document.querySelector<HTMLSelectElement>("#settings-quality")!;
 const settingsProxy = document.querySelector<HTMLInputElement>("#settings-proxy")!;
 const settingsProxyMode = document.querySelector<HTMLSelectElement>("#settings-proxy-mode")!;
+const settingsSubtitleEnabled = document.querySelector<HTMLSelectElement>("#settings-subtitle-enabled")!;
+const settingsSubtitleLanguages = document.querySelector<HTMLInputElement>("#settings-subtitle-languages")!;
+const settingsSubtitleTranslation = document.querySelector<HTMLSelectElement>("#settings-subtitle-translation")!;
+const settingsSubtitleProvider = document.querySelector<HTMLSelectElement>("#settings-subtitle-provider")!;
+const settingsSubtitleModel = document.querySelector<HTMLInputElement>("#settings-subtitle-model")!;
+const settingsSubtitleTarget = document.querySelector<HTMLSelectElement>("#settings-subtitle-target")!;
 const settingsSpeed = document.querySelector<HTMLInputElement>("#settings-speed")!;
 const settingsSave = document.querySelector<HTMLButtonElement>("#settings-save")!;
 const settingsMessage = document.querySelector<HTMLElement>("#settings-message")!;
@@ -87,6 +93,12 @@ interface SettingsView {
   proxy_mode: string;
   update_endpoint: string | null;
   speed_limit_kbps: number;
+  subtitle_enabled: boolean;
+  subtitle_languages: string[];
+  subtitle_translation: string;
+  subtitle_provider: string;
+  subtitle_model: string;
+  subtitle_target: string;
   cf_overrides: CfOverride[];
 }
 
@@ -437,6 +449,18 @@ function applySettings(settings: SettingsView): void {
   settingsQuality.value = settings.quality;
   settingsProxy.value = settings.proxy ?? "";
   settingsProxyMode.value = settings.proxy_mode;
+  settingsSubtitleEnabled.value = settings.subtitle_enabled ? "on" : "off";
+  settingsSubtitleLanguages.value = settings.subtitle_languages.join(",");
+  settingsSubtitleTranslation.value = settings.subtitle_translation;
+  settingsSubtitleProvider.value = settings.subtitle_provider;
+  settingsSubtitleModel.value = settings.subtitle_model;
+  settingsSubtitleTarget.value = settings.subtitle_target;
+  // 翻譯卡片沿用設定頁的預設值。
+  translateProvider.value = settings.subtitle_provider;
+  translateTarget.value = settings.subtitle_target;
+  if (settings.subtitle_model && !translateModel.value) {
+    translateModel.value = settings.subtitle_model;
+  }
   settingsSpeed.value = String(settings.speed_limit_kbps);
   updateEndpoint.value = settings.update_endpoint ?? "";
   renderCfOverrides(settings.cf_overrides);
@@ -504,6 +528,15 @@ settingsSave.addEventListener("click", async () => {
         proxy: settingsProxy.value,
         proxyMode: settingsProxyMode.value,
         speedLimitKbps: Number(settingsSpeed.value) || 0,
+        subtitleEnabled: settingsSubtitleEnabled.value === "on",
+        subtitleLanguages: settingsSubtitleLanguages.value
+          .split(",")
+          .map((language) => language.trim())
+          .filter(Boolean),
+        subtitleTranslation: settingsSubtitleTranslation.value,
+        subtitleProvider: settingsSubtitleProvider.value,
+        subtitleModel: settingsSubtitleModel.value.trim(),
+        subtitleTarget: settingsSubtitleTarget.value,
       },
     });
     applySettings(settings);
@@ -731,7 +764,7 @@ interface ListingItem {
   date: string | null;
 }
 
-function renderListingItem(item: ListingItem): HTMLElement {
+function renderListingItem(item: ListingItem, site?: string): HTMLElement {
   const card = document.createElement("article");
   card.className = "video-card";
 
@@ -750,6 +783,12 @@ function renderListingItem(item: ListingItem): HTMLElement {
 
   const body = document.createElement("div");
   body.className = "video-body";
+  if (site) {
+    const badge = document.createElement("span");
+    badge.className = "site-badge";
+    badge.textContent = site;
+    body.append(badge);
+  }
   const title = document.createElement("p");
   title.className = "video-title";
   title.textContent = item.title;
@@ -869,7 +908,7 @@ async function browseAt(url: string, page = 1): Promise<void> {
     updateSelectionUi();
     updatePager();
     browseMessage.textContent = `找到 ${items.length} 部影片`;
-    browseResults.replaceChildren(...items.map(renderListingItem));
+    browseResults.replaceChildren(...items.map((item) => renderListingItem(item)));
   } catch (error) {
     if (seq === browseSeq) {
       browseMessage.textContent = String(error);
@@ -894,6 +933,14 @@ pageNext.addEventListener("click", () => {
 
 async function browse(): Promise<void> {
   const query = browseUrl.value.trim();
+  if (selectedSite === "ALL") {
+    if (!query) {
+      browseMessage.textContent = "請輸入關鍵字";
+      return;
+    }
+    await browseAll(query);
+    return;
+  }
   let url = browseSection.value;
   if (query) {
     if (!searchTemplate) {
@@ -907,6 +954,50 @@ async function browse(): Promise<void> {
     return;
   }
   await browseAt(url);
+}
+
+// ── 跨站搜尋 ────────────────────────────────────────────────
+
+interface SearchAllView {
+  site: string;
+  items: ListingItem[];
+  error: string | null;
+}
+
+async function browseAll(query: string): Promise<void> {
+  const seq = ++browseSeq;
+  browseButton.disabled = true;
+  browseMessage.textContent = "搜尋全部站點…";
+  try {
+    const groups = await invoke<SearchAllView[]>("browse_search_all", { query });
+    if (seq !== browseSeq) {
+      return;
+    }
+    currentItems = groups.flatMap((group) => group.items);
+    selected.clear();
+    updateSelectionUi();
+    currentBaseUrl = null;
+    currentPage = 1;
+    hasNextPage = false;
+    updatePager();
+    const failures = groups.filter((group) => group.error);
+    browseMessage.textContent =
+      `找到 ${currentItems.length} 部影片` +
+      (failures.length > 0 ? `（${failures.length} 站失敗）` : "");
+    browseResults.replaceChildren(
+      ...groups.flatMap((group) =>
+        group.items.map((item) => renderListingItem(item, group.site)),
+      ),
+    );
+  } catch (error) {
+    if (seq === browseSeq) {
+      browseMessage.textContent = String(error);
+    }
+  } finally {
+    if (seq === browseSeq) {
+      browseButton.disabled = false;
+    }
+  }
 }
 
 browseButton.addEventListener("click", () => void browse());
@@ -1079,6 +1170,15 @@ async function selectSite(site: string): Promise<void> {
   for (const other of sitePills) {
     other.classList.toggle("active", other.dataset.site === site);
   }
+  if (site === "ALL") {
+    searchTemplate = null;
+    browseSection.replaceChildren();
+    browseSection.disabled = true;
+    tagSidebar.replaceChildren();
+    browseMessage.textContent = "輸入關鍵字搜尋全部站點";
+    return;
+  }
+  browseSection.disabled = false;
   try {
     const catalog = await invoke<SiteCatalog>("site_catalog", { site });
     searchTemplate = catalog.search_template;

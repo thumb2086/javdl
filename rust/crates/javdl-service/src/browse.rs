@@ -21,6 +21,47 @@ pub async fn browse_at(client: &HttpClient, url: &Url, page: u32) -> Result<Brow
     browse(client, &url).await
 }
 
+/// 跨站搜尋：每個站點用它的搜尋網址平行抓取；單站失敗不影響其他站。
+///
+/// 回傳順序固定為站點註冊順序，方便介面穩定顯示。
+pub async fn search_all(
+    client: &HttpClient,
+    query: &str,
+) -> Vec<(javdl_core::identity::Site, Result<BrowseResult>)> {
+    use javdl_core::identity::Site;
+
+    let sites = [
+        Site::JableTv,
+        Site::MissAv,
+        Site::Hanime1,
+        Site::Huangguo,
+        Site::HanimeTv,
+        Site::TnaFlix,
+        Site::Porn91,
+        Site::JavDb,
+    ];
+    let mut tasks = Vec::new();
+    for site in sites {
+        let Some(url) = javdl_sites::catalog::search_url(site, query) else {
+            continue;
+        };
+        let client = client.clone();
+        tasks.push((
+            site,
+            tokio::spawn(async move { browse(&client, &url).await }),
+        ));
+    }
+    let mut results = Vec::new();
+    for (site, task) in tasks {
+        let result = match task.await {
+            Ok(result) => result,
+            Err(error) => Err(anyhow!("搜尋工作失敗: {error}")),
+        };
+        results.push((site, result));
+    }
+    results
+}
+
 /// 抓取並解析一個列表頁。
 pub async fn browse(client: &HttpClient, url: &Url) -> Result<BrowseResult> {
     let adapters = default_adapters();

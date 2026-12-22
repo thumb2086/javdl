@@ -19,7 +19,16 @@
 | `jable_smalltool.py`（監控） | `javdl-service::watcher` | done | 間隔排程、去重、自動排入下載 |
 | `config.py` | `javdl-config` | done（格式自訂） | ADR-005：自己的版本化 JSON，不沿用舊格式 |
 | `updater.py` | `javdl-desktop`（tauri-plugin-updater）＋`javdl-mcp` | done | 簽章金鑰、App 內檢查／安裝、Release CI 產生 `latest.json`；2026-12-22 實測 0.1.0→0.1.1→0.1.2；MCP 另有 `check_update`／`install_update` |
-| i18n（英文／中文） | 前端 | 部分 | `src/i18n.ts`（zh／en，存 localStorage）；站點名稱等 `site_i18n`／`locales.py` 資料尚未移植，Rust 錯誤訊息仍為中文 |
+| i18n（英文／中文） | 前端 | 部分 | `src/i18n.ts`（zh／zh-Hans／en／ja／ko，存 localStorage）；站點名稱等 `site_i18n`／`locales.py` 資料尚未移植，Rust 錯誤訊息仍為中文 |
+| 觀看歷史 | `javdl-service::view_history` | done | 預覽即記錄（JSONL，同網址去重），可帶入網址或清除 |
+| 崩潰日誌 | `javdl-core::crashlog` | done | panic 寫入 `crash_log.txt`（含回溯），CLI 與桌面 App 都會安裝 |
+| 系統匣／關閉保護／完成通知 | `javdl-desktop` | done | 有下載在跑時關視窗只縮到系統匣；下載完成發 Windows 通知 |
+| 剪貼簿監聽 | 前端 | done | 複製影片網址自動帶入下載欄（可在設定關閉） |
+| 主題 | 前端 | done | 深色／淺色／跟隨系統 |
+| 跨站搜尋 | `javdl-service::browse::search_all` | done | 「全部站點」膠囊，平行搜尋 8 站並標示站點 |
+| `--random`、批次下載 | `javdl download --random`、`javdl batch` | done | 批次讀 `URLS`／`URL`／`URLS_FILE`，Docker 預設模式 |
+| 代理設定 | `javdl-http::system_proxy` | done | 手動／Windows 系統代理／直連（PAC 不支援） |
+| 鏡像輪替 | `javdl-sites::mirror_urls`＋`javdl-service::fetch` | 部分 | Cloudflare 攔截頁偵測與換鏡像；原版第二輪會清 cookie，我們沒有清 cookie 介面 |
 | ASR／本機翻譯 | `javdl-subtitle` | 不在範圍 | 使用者 2026-12-22 決定不需要 |
 | `docker_cli.py`、Docker 映像 | `javdl mcp`／CLI | 部分 | CLI 與 MCP 已有、`Dockerfile` 已寫；Docker 映像尚未實際建置（Docker Desktop 未執行） |
 | MCP | `javdl-mcp` | done（原版沒有） | stdio＋本機 HTTP，10 個工具（下載、字幕、瀏覽、metadata、歷史、更新） |

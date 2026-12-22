@@ -80,7 +80,23 @@ pub struct SubtitleConfig {
     pub languages: Vec<String>,
     /// `local`（本機模型）或 `llm`。
     pub translation: String,
+    /// LLM 翻譯供應商（openai、anthropic、gemini、deepseek、ollama、openai-compatible）。
+    pub translation_provider: String,
+    /// LLM 翻譯模型；空字串表示用供應商預設。
+    pub translation_model: String,
+    /// 翻譯目標語言，例如 `zh-TW`。
+    pub translation_target: String,
 }
+
+/// 可用的 LLM 供應商識別字（與 `javdl-subtitle` 的 `LlmProvider::id` 一致）。
+pub const LLM_PROVIDERS: &[&str] = &[
+    "openai",
+    "anthropic",
+    "gemini",
+    "deepseek",
+    "ollama",
+    "openai-compatible",
+];
 
 impl Default for SubtitleConfig {
     fn default() -> Self {
@@ -88,6 +104,9 @@ impl Default for SubtitleConfig {
             enabled: false,
             languages: vec!["ja".to_owned()],
             translation: "local".to_owned(),
+            translation_provider: "openai".to_owned(),
+            translation_model: String::new(),
+            translation_target: "zh-TW".to_owned(),
         }
     }
 }
@@ -150,6 +169,14 @@ impl AppConfig {
         }
         if self.subtitle.translation != "local" && self.subtitle.translation != "llm" {
             self.subtitle.translation = "local".to_owned();
+        }
+        if !LLM_PROVIDERS.contains(&self.subtitle.translation_provider.as_str()) {
+            self.subtitle.translation_provider = "openai".to_owned();
+        }
+        if self.subtitle.translation_target.trim().is_empty()
+            || self.subtitle.translation_target.len() > 16
+        {
+            self.subtitle.translation_target = "zh-TW".to_owned();
         }
         if let Some(endpoint) = &self.update_endpoint {
             let trimmed = endpoint.trim();
@@ -217,19 +244,28 @@ mod tests {
     fn normalizes_out_of_range_values() {
         let config = AppConfig {
             workers: 999,
+            concurrent_jobs: 99,
             quality: "4k".to_owned(),
+            proxy_mode: "weird".to_owned(),
             subtitle: SubtitleConfig {
                 enabled: true,
                 languages: vec![],
                 translation: "bogus".to_owned(),
+                translation_provider: "nonsense".to_owned(),
+                translation_model: String::new(),
+                translation_target: String::new(),
             },
             ..AppConfig::default()
         }
         .normalized();
         assert_eq!(config.workers, 16);
+        assert_eq!(config.concurrent_jobs, 32);
         assert_eq!(config.quality, "highest");
+        assert_eq!(config.proxy_mode, "manual");
         assert_eq!(config.subtitle.languages, vec!["ja".to_owned()]);
         assert_eq!(config.subtitle.translation, "local");
+        assert_eq!(config.subtitle.translation_provider, "openai");
+        assert_eq!(config.subtitle.translation_target, "zh-TW");
         assert_eq!(config.version, CONFIG_VERSION);
     }
 

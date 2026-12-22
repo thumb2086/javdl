@@ -44,6 +44,12 @@ struct SettingsView {
     proxy_mode: String,
     update_endpoint: Option<String>,
     speed_limit_kbps: u64,
+    subtitle_enabled: bool,
+    subtitle_languages: Vec<String>,
+    subtitle_translation: String,
+    subtitle_provider: String,
+    subtitle_model: String,
+    subtitle_target: String,
     cf_overrides: Vec<CfOverrideView>,
 }
 
@@ -57,6 +63,12 @@ fn settings_view(config: &AppConfig) -> SettingsView {
         proxy_mode: config.proxy_mode.clone(),
         update_endpoint: config.update_endpoint.clone(),
         speed_limit_kbps: config.speed_limit_kbps,
+        subtitle_enabled: config.subtitle.enabled,
+        subtitle_languages: config.subtitle.languages.clone(),
+        subtitle_translation: config.subtitle.translation.clone(),
+        subtitle_provider: config.subtitle.translation_provider.clone(),
+        subtitle_model: config.subtitle.translation_model.clone(),
+        subtitle_target: config.subtitle.translation_target.clone(),
         cf_overrides: config
             .cf_overrides
             .iter()
@@ -78,6 +90,12 @@ struct SettingsUpdate {
     proxy: String,
     proxy_mode: Option<String>,
     speed_limit_kbps: u64,
+    subtitle_enabled: Option<bool>,
+    subtitle_languages: Option<Vec<String>>,
+    subtitle_translation: Option<String>,
+    subtitle_provider: Option<String>,
+    subtitle_model: Option<String>,
+    subtitle_target: Option<String>,
 }
 
 #[tauri::command]
@@ -103,6 +121,24 @@ fn save_settings(
     };
     if let Some(mode) = settings.proxy_mode {
         config.proxy_mode = mode;
+    }
+    if let Some(enabled) = settings.subtitle_enabled {
+        config.subtitle.enabled = enabled;
+    }
+    if let Some(languages) = settings.subtitle_languages {
+        config.subtitle.languages = languages;
+    }
+    if let Some(translation) = settings.subtitle_translation {
+        config.subtitle.translation = translation;
+    }
+    if let Some(provider) = settings.subtitle_provider {
+        config.subtitle.translation_provider = provider;
+    }
+    if let Some(model) = settings.subtitle_model {
+        config.subtitle.translation_model = model;
+    }
+    if let Some(target) = settings.subtitle_target {
+        config.subtitle.translation_target = target;
     }
     *config = config.clone().normalized();
     config
@@ -349,6 +385,55 @@ async fn browse_page(
             date: item.date,
         })
         .collect())
+}
+
+#[tauri::command]
+async fn browse_search_all(
+    state: State<'_, AppState>,
+    query: String,
+) -> Result<Vec<SearchAllView>, String> {
+    let results = javdl_service::browse::search_all(state.jobs.client(), &query).await;
+    let mut views = Vec::new();
+    for (site, result) in results {
+        match result {
+            Ok(result) => {
+                let token = match state.preview.register(result.headers.clone()) {
+                    Ok(token) => token,
+                    Err(error) => return Err(error.to_owned()),
+                };
+                views.push(SearchAllView {
+                    site: site.as_str().to_owned(),
+                    items: result
+                        .items
+                        .into_iter()
+                        .map(|item| ListingView {
+                            url: item.url.to_string(),
+                            title: item.title,
+                            cover: item
+                                .cover
+                                .map(|cover| state.preview.proxy_url(&token, &cover)),
+                            duration: item.duration,
+                            date: item.date,
+                        })
+                        .collect(),
+                    error: None,
+                });
+            }
+            Err(error) => views.push(SearchAllView {
+                site: site.as_str().to_owned(),
+                items: Vec::new(),
+                error: Some(format!("{error:#}")),
+            }),
+        }
+    }
+    Ok(views)
+}
+
+#[derive(serde::Serialize)]
+struct SearchAllView {
+    site: String,
+    items: Vec<ListingView>,
+    error: Option<String>,
 }
 
 #[derive(serde::Serialize)]
@@ -961,6 +1046,7 @@ pub fn run() {
             list_view_history,
             clear_view_history,
             browse_page,
+            browse_search_all,
             list_watch_targets,
             add_watch_target,
             remove_watch_target,

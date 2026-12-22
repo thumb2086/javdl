@@ -672,6 +672,17 @@ button:disabled {
   color: var(--muted);
 }
 
+.site-badge {
+  display: inline-block;
+  width: fit-content;
+  margin-bottom: 4px;
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--accent-2);
+  font-size: 11px;
+}
+
 /* ── 狀態列 ───────────────────────────────────────────────── */
 
 .statusbar {
