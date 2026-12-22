@@ -1305,31 +1305,62 @@ interface MetadataView {
 const metadataButton = document.querySelector<HTMLButtonElement>("#metadata-button")!;
 const metadataPanel = document.querySelector<HTMLElement>("#metadata-panel")!;
 
-function renderMetadata(metadata: MetadataView): void {
-  const rows: [string, string][] = [];
-  if (metadata.code) rows.push(["番號", metadata.code]);
-  if (metadata.title) rows.push(["標題", metadata.title]);
-  if (metadata.actresses.length > 0) rows.push(["女優", metadata.actresses.join("、")]);
-  if (metadata.studio) rows.push(["片商", metadata.studio]);
-  if (metadata.director) rows.push(["導演", metadata.director]);
-  if (metadata.release_date) rows.push(["發行", metadata.release_date]);
-  if (metadata.series) rows.push(["系列", metadata.series]);
-  if (metadata.duration) rows.push(["片長", metadata.duration]);
-  if (metadata.tags.length > 0) rows.push(["標籤", metadata.tags.join("、")]);
+function metadataTextRow(label: string, value: string): HTMLElement {
+  const row = document.createElement("p");
+  row.className = "meta-row";
+  const name = document.createElement("span");
+  name.className = "meta-label";
+  name.textContent = label;
+  const text = document.createElement("span");
+  text.textContent = value;
+  row.append(name, text);
+  return row;
+}
 
-  metadataPanel.replaceChildren(
-    ...rows.map(([label, value]) => {
-      const row = document.createElement("p");
-      row.className = "meta-row";
-      const name = document.createElement("span");
-      name.className = "meta-label";
-      name.textContent = label;
-      const text = document.createElement("span");
-      text.textContent = value;
-      row.append(name, text);
-      return row;
-    }),
-  );
+/// 可點的實體（女優／標籤）：切到瀏覽頁並用全部站點搜尋。
+function entityChip(label: string): HTMLElement {
+  const chip = document.createElement("button");
+  chip.type = "button";
+  chip.className = "tag";
+  chip.textContent = label;
+  chip.title = `搜尋「${label}」`;
+  chip.addEventListener("click", () => {
+    switchTab("browse");
+    browseUrl.value = label;
+    void (async () => {
+      await selectSite("ALL");
+      await browse();
+    })();
+  });
+  return chip;
+}
+
+function metadataChipRow(label: string, values: string[]): HTMLElement {
+  const row = document.createElement("p");
+  row.className = "meta-row";
+  const name = document.createElement("span");
+  name.className = "meta-label";
+  name.textContent = label;
+  const list = document.createElement("span");
+  list.className = "tag-list";
+  list.append(...values.map(entityChip));
+  row.append(name, list);
+  return row;
+}
+
+function renderMetadata(metadata: MetadataView): void {
+  const rows: HTMLElement[] = [];
+  if (metadata.code) rows.push(metadataTextRow("番號", metadata.code));
+  if (metadata.title) rows.push(metadataTextRow("標題", metadata.title));
+  if (metadata.actresses.length > 0) rows.push(metadataChipRow("女優", metadata.actresses));
+  if (metadata.studio) rows.push(metadataTextRow("片商", metadata.studio));
+  if (metadata.director) rows.push(metadataTextRow("導演", metadata.director));
+  if (metadata.release_date) rows.push(metadataTextRow("發行", metadata.release_date));
+  if (metadata.series) rows.push(metadataTextRow("系列", metadata.series));
+  if (metadata.duration) rows.push(metadataTextRow("片長", metadata.duration));
+  if (metadata.tags.length > 0) rows.push(metadataChipRow("標籤", metadata.tags));
+
+  metadataPanel.replaceChildren(...rows);
   metadataPanel.classList.toggle("active", rows.length > 0);
 }
 
