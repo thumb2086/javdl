@@ -270,7 +270,6 @@ fn site_from_name(name: &str) -> Option<Site> {
     Some(match name {
         "JableTV" => Site::JableTv,
         "MissAV" => Site::MissAv,
-        "SupJav" => Site::SupJav,
         "Hanime1" => Site::Hanime1,
         "Huangguo" => Site::Huangguo,
         "HanimeTV" => Site::HanimeTv,
@@ -647,6 +646,49 @@ async fn install_update(app: tauri::AppHandle, state: State<'_, AppState>) -> Re
     app.restart()
 }
 
+#[tauri::command]
+async fn open_preview_external(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    url: String,
+) -> Result<String, String> {
+    use tauri_plugin_opener::OpenerExt;
+
+    let parsed = Url::parse(&url).map_err(|error| format!("網址無效: {error}"))?;
+    let resolved = javdl_service::download::resolve_source(state.jobs.client(), &parsed)
+        .await
+        .map_err(|error| format!("{error:#}"))?;
+    let (target, headers) = match resolved.source {
+        javdl_sites::PlaybackSource::Hls { url, headers }
+        | javdl_sites::PlaybackSource::DirectMp4 { url, headers } => (url, headers),
+        javdl_sites::PlaybackSource::Embed { server, .. } => {
+            return Err(format!("播放器入口尚未解析: {server}"));
+        }
+    };
+    let token = state.preview.register(headers).map_err(str::to_owned)?;
+    let proxy = state.preview.proxy_url(&token, &target);
+    let player = locate_player();
+    let opened = match &player {
+        Some(player) => app.opener().open_url(proxy.clone(), Some(player.clone())),
+        None => app.opener().open_url(proxy.clone(), None::<&str>),
+    };
+    opened.map_err(|error| error.to_string())?;
+    Ok(proxy)
+}
+
+/// 找 VLC 或 mpv；找不到就回 `None`（交給系統預設程式）。
+fn locate_player() -> Option<String> {
+    let candidates = [
+        r"C:\Program Files\VideoLAN\VLC\vlc.exe",
+        r"C:\Program Files (x86)\VideoLAN\VLC\vlc.exe",
+        r"C:\Program Files\mpv\mpv.exe",
+    ];
+    candidates
+        .into_iter()
+        .find(|path| std::path::Path::new(path).is_file())
+        .map(str::to_owned)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -726,6 +768,7 @@ pub fn run() {
             set_cf_override,
             remove_cf_override,
             preview_url,
+            open_preview_external,
             video_metadata,
             site_catalog,
             site_tags,

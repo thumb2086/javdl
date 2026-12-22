@@ -42,7 +42,7 @@
 - [x] 標籤側欄（JableTV 111 個標籤）。
 - [x] 分頁規則（各站 `page_url`）。
 - [x] MissAV、JableTV 在沒有 cf_clearance 時可瀏覽（2026-12-22 修正 client 設定後實測：JableTV 列表 24 部、MissAV 影片頁可下載）。
-- [x] SupJav 站點目前不可用：`.com` 403（curl_cffi 也一樣）、`.net` 是停放頁、`.org` 導向廣告；adapter 以 fixture 測試。
+- [x] SupJav 站點目前不可用：`.com` 403（curl_cffi 也一樣）、`.net` 是停放頁、`.org` 導向廣告；adapter 以 fixture 測試，App 暫不註冊。
 
 ## E. 桌面 App
 
@@ -52,7 +52,7 @@
 - [x] 瀏覽、監控、歷史、書籤、設定。
 - [x] 中／英介面。
 - [x] Cloudflare 登入視窗與 cookie 擷取。
-- [x] 串流預覽（本機 HLS 代理＋hls.js）。
+- [x] 串流預覽（本機 HLS 代理＋hls.js）；WebView 不支援的格式（HEVC／MKV 等）可用「用播放器開啟」交給 VLC／mpv。
 - [x] Metadata 顯示。
 - [x] NSIS／MSI 安裝包。
 

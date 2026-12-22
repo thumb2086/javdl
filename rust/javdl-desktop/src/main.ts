@@ -1184,3 +1184,33 @@ downloadSelected.addEventListener("click", async () => {
   updateSelectionUi();
   await refresh();
 });
+
+// ── 外部播放器（HEVC／MKV 等 WebView 不支援的格式）────────────
+
+const previewExternal = document.querySelector<HTMLButtonElement>("#preview-external")!;
+
+previewExternal.addEventListener("click", async () => {
+  const url = urlInput.value.trim();
+  if (!url) {
+    formMessage.textContent = "請先輸入網址";
+    return;
+  }
+  previewExternal.disabled = true;
+  formMessage.textContent = "開啟播放器中…";
+  try {
+    const proxy = await invoke<string>("open_preview_external", { url });
+    formMessage.textContent = `已交給系統播放器：${proxy}`;
+  } catch (error) {
+    formMessage.textContent = String(error);
+  } finally {
+    previewExternal.disabled = false;
+  }
+});
+
+// WebView 播不動時提示改用外部播放器。
+previewPlayer.addEventListener("error", () => {
+  if (previewPlayer.classList.contains("active")) {
+    formMessage.textContent =
+      "這個格式 WebView 無法播放，請改用「用播放器開啟」（VLC 等）";
+  }
+});

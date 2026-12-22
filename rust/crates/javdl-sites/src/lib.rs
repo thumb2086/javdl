@@ -165,12 +165,13 @@ pub fn default_adapters() -> Vec<Box<dyn SiteAdapter>> {
         Box::new(jabletv::JableTv) as Box<dyn SiteAdapter>,
         Box::new(missav::MissAv),
         Box::new(hanime1::Hanime1),
-        Box::new(supjav::SupJav),
         Box::new(huangguo::Huangguo),
         Box::new(javdb::JavDb),
         Box::new(hanimetv::HanimeTv),
         Box::new(tnaflix::TnaFlix),
         Box::new(porn91::Porn91),
+        // SupJav 目前站方不可用（連 curl_cffi 也 403），暫不註冊。
+        // adapter 保留在 supjav.rs，站方恢復後加回來即可。
     ]
 }
 
