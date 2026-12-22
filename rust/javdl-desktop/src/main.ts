@@ -586,9 +586,25 @@ function renderListingItem(item: ListingItem): HTMLElement {
     }
   });
 
+  const select = document.createElement("label");
+  select.className = "select-toggle";
+  const checkbox = document.createElement("input");
+  checkbox.type = "checkbox";
+  checkbox.dataset.selectUrl = item.url;
+  checkbox.checked = selected.has(item.url);
+  checkbox.addEventListener("change", () => {
+    if (checkbox.checked) {
+      selected.add(item.url);
+    } else {
+      selected.delete(item.url);
+    }
+    updateSelectionUi();
+  });
+  select.append(checkbox, "選取");
+
   const actions = document.createElement("div");
   actions.className = "job-actions";
-  actions.append(button, bookmark);
+  actions.append(select, button, bookmark);
 
   body.append(title, meta, actions);
   card.append(body);
@@ -600,6 +616,9 @@ async function browseAt(url: string): Promise<void> {
   browseMessage.textContent = "載入中…";
   try {
     const items = await invoke<ListingItem[]>("browse_page", { url });
+    currentItems = items;
+    selected.clear();
+    updateSelectionUi();
     browseMessage.textContent = `找到 ${items.length} 部影片`;
     browseResults.replaceChildren(...items.map(renderListingItem));
   } catch (error) {
@@ -1098,4 +1117,70 @@ updateInstall.addEventListener("click", async () => {
     updateMessage.textContent = String(error);
     updateInstall.disabled = false;
   }
+});
+
+// ── 多選下載 ─────────────────────────────────────────────────
+
+let currentItems: ListingItem[] = [];
+const selected = new Set<string>();
+const selectAll = document.querySelector<HTMLButtonElement>("#select-all")!;
+const clearSelection = document.querySelector<HTMLButtonElement>("#clear-selection")!;
+const downloadSelected = document.querySelector<HTMLButtonElement>("#download-selected")!;
+
+function updateSelectionUi(): void {
+  downloadSelected.disabled = selected.size === 0;
+  downloadSelected.textContent = `下載選取（${selected.size}）`;
+  selectAll.textContent =
+    currentItems.length > 0 && selected.size === currentItems.length ? "取消全選" : "全選";
+}
+
+function syncCheckboxes(): void {
+  for (const checkbox of browseResults.querySelectorAll<HTMLInputElement>(
+    "input[data-select-url]",
+  )) {
+    checkbox.checked = selected.has(checkbox.dataset.selectUrl ?? "");
+  }
+}
+
+selectAll.addEventListener("click", () => {
+  if (currentItems.length > 0 && selected.size === currentItems.length) {
+    selected.clear();
+  } else {
+    for (const item of currentItems) {
+      selected.add(item.url);
+    }
+  }
+  syncCheckboxes();
+  updateSelectionUi();
+});
+
+clearSelection.addEventListener("click", () => {
+  selected.clear();
+  syncCheckboxes();
+  updateSelectionUi();
+});
+
+downloadSelected.addEventListener("click", async () => {
+  downloadSelected.disabled = true;
+  const urls = [...selected];
+  let queued = 0;
+  for (const url of urls) {
+    try {
+      await invoke<string>("enqueue_download", {
+        url,
+        quality: qualitySelect.value,
+        workers: Number(workersInput.value) || 4,
+        name: null,
+      });
+      queued += 1;
+    } catch (error) {
+      browseMessage.textContent = String(error);
+      break;
+    }
+  }
+  browseMessage.textContent = `已加入 ${queued} 部下載`;
+  selected.clear();
+  syncCheckboxes();
+  updateSelectionUi();
+  await refresh();
 });

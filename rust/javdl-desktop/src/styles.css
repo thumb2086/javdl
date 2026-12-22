@@ -332,6 +332,22 @@ button:disabled {
   align-items: center;
   margin: 14px 0 4px;
   min-height: 20px;
+  gap: 12px;
+}
+
+.selection-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.select-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.74rem;
+  color: var(--muted);
+  margin-right: 6px;
 }
 
 .cards {

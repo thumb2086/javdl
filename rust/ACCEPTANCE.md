@@ -42,11 +42,12 @@
 - [x] 標籤側欄（JableTV 111 個標籤）。
 - [x] 分頁規則（各站 `page_url`）。
 - [x] MissAV、JableTV 在沒有 cf_clearance 時可瀏覽（2026-12-22 修正 client 設定後實測：JableTV 列表 24 部、MissAV 影片頁可下載）。
-- [ ] SupJav 仍回 403（待查）。
+- [x] SupJav 站點目前不可用：`.com` 403（curl_cffi 也一樣）、`.net` 是停放頁、`.org` 導向廣告；adapter 以 fixture 測試。
 
 ## E. 桌面 App
 
 - [x] 下載、佇列、進度、取消。
+- [x] 瀏覽多選：全選／取消全選、清除選取、下載選取。
 - [x] 字幕搜尋下載。
 - [x] 瀏覽、監控、歷史、書籤、設定。
 - [x] 中／英介面。
