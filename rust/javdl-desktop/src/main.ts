@@ -34,6 +34,8 @@ const subtitleButton = document.querySelector<HTMLButtonElement>("#subtitle-butt
 const subtitleMessage = document.querySelector<HTMLElement>("#subtitle-message")!;
 const historyContainer = document.querySelector<HTMLElement>("#history")!;
 const clearHistoryButton = document.querySelector<HTMLButtonElement>("#clear-history")!;
+const cancelAllButton = document.querySelector<HTMLButtonElement>("#cancel-all")!;
+const clearFinishedButton = document.querySelector<HTMLButtonElement>("#clear-finished")!;
 const browseUrl = document.querySelector<HTMLInputElement>("#browse-query")!;
 const browseSection = document.querySelector<HTMLSelectElement>("#browse-section")!;
 const browseButton = document.querySelector<HTMLButtonElement>("#browse-button")!;
@@ -156,6 +158,26 @@ async function cancel(jobId: string): Promise<void> {
   await refresh();
 }
 
+cancelAllButton.addEventListener("click", async () => {
+  cancelAllButton.disabled = true;
+  try {
+    await invoke<number>("cancel_all_jobs");
+    await refresh();
+  } finally {
+    cancelAllButton.disabled = false;
+  }
+});
+
+clearFinishedButton.addEventListener("click", async () => {
+  clearFinishedButton.disabled = true;
+  try {
+    await invoke<number>("clear_finished_jobs");
+    await refresh();
+  } finally {
+    clearFinishedButton.disabled = false;
+  }
+});
+
 async function fetchSubtitle(): Promise<void> {
   const query = subtitleQuery.value.trim();
   if (!query) {
@@ -201,15 +223,37 @@ function renderJob(job: JobSnapshot): HTMLElement {
   state.textContent = stateLabel(job.state);
   title.append(id, state);
 
+  const actions = document.createElement("div");
+  actions.className = "job-actions";
   if (job.state === "queued" || job.state === "running") {
     const button = document.createElement("button");
     button.className = "ghost";
     button.textContent = "取消";
     button.addEventListener("click", () => void cancel(job.id));
-    head.append(title, button);
+    actions.append(button);
   } else {
-    head.append(title);
+    if (job.state === "failed" || job.state === "cancelled") {
+      const retry = document.createElement("button");
+      retry.className = "ghost";
+      retry.textContent = "重試";
+      retry.addEventListener("click", async () => {
+        retry.disabled = true;
+        await invoke<string | null>("retry_job", { jobId: job.id });
+        await refresh();
+      });
+      actions.append(retry);
+    }
+    const remove = document.createElement("button");
+    remove.className = "ghost";
+    remove.textContent = "移除";
+    remove.addEventListener("click", async () => {
+      remove.disabled = true;
+      await invoke<boolean>("remove_job", { jobId: job.id });
+      await refresh();
+    });
+    actions.append(remove);
   }
+  head.append(title, actions);
 
   const url = document.createElement("p");
   url.className = "url";

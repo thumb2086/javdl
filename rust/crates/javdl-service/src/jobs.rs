@@ -13,6 +13,7 @@ use javdl_http::HttpClient;
 
 use crate::download::{DownloadOutcome, DownloadRequest, download};
 use crate::history::{History, HistoryEntry};
+use crate::queue::{QUEUE_VERSION, QueueFile, persisted_to_request, request_to_persisted};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -82,6 +83,10 @@ struct Inner {
     segment_permits: Arc<Semaphore>,
     jobs: Mutex<HashMap<String, JobSnapshot>>,
     cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    /// 每個工作的原始請求，供重試與佇列持久化。
+    requests: Mutex<HashMap<String, DownloadRequest>>,
+    /// 佇列持久化檔案；`None` 表示不持久化（測試或一次性執行）。
+    queue_path: Mutex<Option<PathBuf>>,
     next_id: AtomicU64,
 }
 
@@ -121,6 +126,8 @@ impl JobManager {
                 segment_permits: Arc::new(Semaphore::new(limits.global_segments.max(1))),
                 jobs: Mutex::new(HashMap::new()),
                 cancels: Mutex::new(HashMap::new()),
+                requests: Mutex::new(HashMap::new()),
+                queue_path: Mutex::new(None),
                 next_id: AtomicU64::new(1),
             }),
         }
@@ -138,7 +145,6 @@ impl JobManager {
     /// 排入一個下載工作，立刻回傳 job id。
     pub fn enqueue(&self, request: DownloadRequest) -> String {
         let id = format!("job-{}", self.inner.next_id.fetch_add(1, Ordering::Relaxed));
-        let cancel = Arc::new(AtomicBool::new(false));
         {
             let mut jobs = lock(&self.inner.jobs);
             jobs.insert(
@@ -154,11 +160,20 @@ impl JobManager {
                     error: None,
                 },
             );
-            lock(&self.inner.cancels).insert(id.clone(), cancel.clone());
         }
+        lock(&self.inner.requests).insert(id.clone(), request.clone());
+        self.persist_queue();
+        self.spawn_job(id.clone(), request);
+        id
+    }
+
+    /// 為一個已記錄的工作啟動背景任務（新工作或重啟後續傳）。
+    fn spawn_job(&self, id: String, request: DownloadRequest) {
+        let cancel = Arc::new(AtomicBool::new(false));
+        lock(&self.inner.cancels).insert(id.clone(), Arc::clone(&cancel));
 
         let inner = Arc::clone(&self.inner);
-        let task_id = id.clone();
+        let task_id = id;
         let output_root = self.inner.output_root.clone();
         tokio::spawn(async move {
             // 等執行名額；等待期間維持 Queued，避免一次跑太多下載把機器拖慢。
@@ -171,6 +186,7 @@ impl JobManager {
                     job.state = JobState::Running;
                 }
             }
+            persist(&inner);
 
             let progress_inner = Arc::clone(&inner);
             let progress_id = task_id.clone();
@@ -235,9 +251,147 @@ impl JobManager {
                     }
                 }
             }
+            drop(jobs);
             lock(&inner.cancels).remove(&task_id);
+            persist(&inner);
         });
-        id
+    }
+
+    /// 指定佇列檔並載入上次未完成的工作；回傳載入數量。
+    ///
+    /// 之後要在 tokio runtime 內呼叫 [`JobManager::resume_queue`] 才會真正重新下載。
+    pub fn attach_queue(&self, path: impl Into<PathBuf>) -> usize {
+        let path = path.into();
+        *lock(&self.inner.queue_path) = Some(path.clone());
+        let file = QueueFile::load(&path);
+        let mut restored = 0;
+        for persisted in file.jobs {
+            let Some(request) = persisted_to_request(&persisted) else {
+                continue;
+            };
+            {
+                let mut jobs = lock(&self.inner.jobs);
+                if jobs.contains_key(&persisted.id) {
+                    continue;
+                }
+                jobs.insert(
+                    persisted.id.clone(),
+                    JobSnapshot {
+                        id: persisted.id.clone(),
+                        url: request.url.to_string(),
+                        state: JobState::Queued,
+                        completed: 0,
+                        total: 0,
+                        bytes: 0,
+                        output: None,
+                        error: None,
+                    },
+                );
+            }
+            lock(&self.inner.requests).insert(persisted.id.clone(), request);
+            if let Some(number) = persisted
+                .id
+                .strip_prefix("job-")
+                .and_then(|number| number.parse::<u64>().ok())
+            {
+                let next = number + 1;
+                self.inner.next_id.fetch_max(next, Ordering::Relaxed);
+            }
+            restored += 1;
+        }
+        restored
+    }
+
+    /// 為載入的待續工作啟動背景任務；回傳啟動數量。
+    pub fn resume_queue(&self) -> usize {
+        let queued: Vec<String> = {
+            let jobs = lock(&self.inner.jobs);
+            jobs.values()
+                .filter(|job| job.state == JobState::Queued)
+                .map(|job| job.id.clone())
+                .collect()
+        };
+        let mut started = 0;
+        for id in queued {
+            let request = lock(&self.inner.requests).get(&id).cloned();
+            if let Some(request) = request {
+                self.spawn_job(id, request);
+                started += 1;
+            }
+        }
+        started
+    }
+
+    /// 重新排入失敗或已取消的工作（沿用相同請求，產生新的 job id）。
+    pub fn retry(&self, id: &str) -> Option<String> {
+        let retryable = {
+            let jobs = lock(&self.inner.jobs);
+            jobs.get(id)
+                .is_some_and(|job| matches!(job.state, JobState::Failed | JobState::Cancelled))
+        };
+        if !retryable {
+            return None;
+        }
+        let request = lock(&self.inner.requests).get(id).cloned()?;
+        lock(&self.inner.jobs).remove(id);
+        lock(&self.inner.cancels).remove(id);
+        lock(&self.inner.requests).remove(id);
+        Some(self.enqueue(request))
+    }
+
+    /// 移除一個已結束的工作（進行中的請先取消）。
+    pub fn remove(&self, id: &str) -> bool {
+        {
+            let jobs = lock(&self.inner.jobs);
+            match jobs.get(id) {
+                Some(job) if matches!(job.state, JobState::Queued | JobState::Running) => {
+                    return false;
+                }
+                Some(_) => {}
+                None => return false,
+            }
+        }
+        lock(&self.inner.jobs).remove(id);
+        lock(&self.inner.cancels).remove(id);
+        lock(&self.inner.requests).remove(id);
+        self.persist_queue();
+        true
+    }
+
+    /// 請求取消所有未完成的工作；回傳數量。
+    pub fn cancel_all(&self) -> usize {
+        let cancels = lock(&self.inner.cancels);
+        for flag in cancels.values() {
+            flag.store(true, Ordering::Relaxed);
+        }
+        cancels.len()
+    }
+
+    /// 清除已完成、失敗與取消的工作；回傳清除數量。
+    pub fn clear_finished(&self) -> usize {
+        let finished: Vec<String> = {
+            let jobs = lock(&self.inner.jobs);
+            jobs.values()
+                .filter(|job| {
+                    matches!(
+                        job.state,
+                        JobState::Completed | JobState::Failed | JobState::Cancelled
+                    )
+                })
+                .map(|job| job.id.clone())
+                .collect()
+        };
+        for id in &finished {
+            lock(&self.inner.jobs).remove(id);
+            lock(&self.inner.cancels).remove(id);
+            lock(&self.inner.requests).remove(id);
+        }
+        self.persist_queue();
+        finished.len()
+    }
+
+    fn persist_queue(&self) {
+        persist(&self.inner);
     }
 
     pub fn status(&self, id: &str) -> Option<JobSnapshot> {
@@ -285,6 +439,40 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// 把尚未完成的工作寫回佇列檔（沒有指定檔案時什麼都不做）。
+fn persist(inner: &Inner) {
+    let Some(path) = lock(&inner.queue_path).clone() else {
+        return;
+    };
+    let outstanding: Vec<(String, JobState)> = {
+        let jobs = lock(&inner.jobs);
+        jobs.values()
+            .map(|job| (job.id.clone(), job.state))
+            .collect()
+    };
+    let requests = {
+        let requests = lock(&inner.requests);
+        requests.clone()
+    };
+    let mut jobs: Vec<crate::queue::PersistedJob> = outstanding
+        .into_iter()
+        .filter(|(_, state)| matches!(state, JobState::Queued | JobState::Running))
+        .filter_map(|(id, _)| {
+            requests
+                .get(&id)
+                .map(|request| request_to_persisted(&id, request))
+        })
+        .collect();
+    jobs.sort_by(|a, b| a.id.cmp(&b.id));
+    let queue = QueueFile {
+        version: QUEUE_VERSION,
+        jobs,
+    };
+    if let Err(error) = queue.save(&path) {
+        eprintln!("儲存下載佇列失敗: {error}");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -306,5 +494,61 @@ mod tests {
         assert!(manager.status(&id).is_some());
         assert!(manager.cancel(&id));
         assert!(!manager.cancel("job-999"));
+    }
+
+    #[test]
+    fn queue_file_roundtrip() {
+        let file = QueueFile {
+            version: QUEUE_VERSION,
+            jobs: vec![crate::queue::PersistedJob {
+                id: "job-7".to_owned(),
+                url: "https://example.com/a.m3u8".to_owned(),
+                output: String::new(),
+                name: Some("測試".to_owned()),
+                workers: 4,
+                quality: "720".to_owned(),
+            }],
+        };
+        let path = std::env::temp_dir().join(format!("javdl-queue-{}.json", std::process::id()));
+        file.save(&path).unwrap();
+        let loaded = QueueFile::load(&path);
+        assert_eq!(loaded.jobs.len(), 1);
+        assert_eq!(loaded.jobs[0].id, "job-7");
+        let request = persisted_to_request(&loaded.jobs[0]).unwrap();
+        assert_eq!(request.workers, 4);
+        assert_eq!(request.quality, ResolutionPreference::Target(720));
+        assert!(request.output.as_os_str().is_empty());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn attach_queue_restores_pending_jobs() {
+        let client = HttpClient::new(javdl_http::ClientOptions::default()).unwrap();
+        let path = std::env::temp_dir().join(format!("javdl-attach-{}.json", std::process::id()));
+        QueueFile {
+            version: QUEUE_VERSION,
+            jobs: vec![crate::queue::PersistedJob {
+                id: "job-7".to_owned(),
+                url: "https://example.com/a.m3u8".to_owned(),
+                output: String::new(),
+                name: None,
+                workers: 2,
+                quality: "highest".to_owned(),
+            }],
+        }
+        .save(&path)
+        .unwrap();
+
+        let manager = JobManager::new(client, "target/test-tmp/jobs");
+        assert_eq!(manager.attach_queue(&path), 1);
+        let jobs = manager.list();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].id, "job-7");
+        assert_eq!(jobs[0].state, JobState::Queued);
+        // 未完成的工作不能直接移除。
+        assert!(!manager.remove("job-7"));
+        // 重試只適用於失敗或取消的工作。
+        assert!(manager.retry("job-7").is_none());
+        let _ = std::fs::remove_file(&path);
     }
 }

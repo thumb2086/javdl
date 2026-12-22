@@ -127,7 +127,11 @@
         <section class="card">
           <div class="list-header">
             <h2>下載佇列</h2>
-            <span id="job-count" class="muted"></span>
+            <div class="queue-actions">
+              <button id="cancel-all" type="button" class="ghost">取消全部</button>
+              <button id="clear-finished" type="button" class="ghost">清除已完成</button>
+              <span id="job-count" class="muted"></span>
+            </div>
           </div>
           <div id="filters" class="filters">
             <button type="button" class="chip active" data-filter="all">全部</button>

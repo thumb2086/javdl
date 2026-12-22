@@ -218,6 +218,9 @@ async fn serve_command(output: PathBuf, port: u16, token: Option<String>) -> Res
             .map_err(|error| anyhow!(error))?
             .to_string(),
     };
+    // 重啟後接續未完成的下載（與桌面 App 共用同一個佇列檔）。
+    jobs.attach_queue(javdl_config::queue_path());
+    jobs.resume_queue();
     println!("服務位址: http://127.0.0.1:{port}");
     println!("Bearer token: {token}");
     javdl_service::api::serve(jobs, token, port).await?;

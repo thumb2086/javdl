@@ -101,6 +101,14 @@ pub fn config_path() -> PathBuf {
         .join("config.json")
 }
 
+/// `%APPDATA%\javdl\queue.json`：未完成的下載佇列。
+pub fn queue_path() -> PathBuf {
+    dirs::config_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("javdl")
+        .join("queue.json")
+}
+
 impl AppConfig {
     /// 讀取設定。檔案不存在時回傳預設值。
     pub fn load(path: &Path) -> io::Result<Self> {

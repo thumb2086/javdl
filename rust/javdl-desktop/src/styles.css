@@ -641,6 +641,12 @@ button:disabled {
   margin-bottom: 12px;
 }
 
+.queue-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 /* ── 狀態列 ───────────────────────────────────────────────── */
 
 .statusbar {

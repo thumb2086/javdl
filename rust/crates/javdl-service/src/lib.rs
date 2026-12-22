@@ -8,6 +8,7 @@ pub mod browse;
 pub mod download;
 pub mod history;
 pub mod jobs;
+pub mod queue;
 pub mod watcher;
 
 /// 這個 crate 的移植狀態。

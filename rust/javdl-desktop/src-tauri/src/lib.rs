@@ -167,6 +167,26 @@ fn cancel_job(state: State<'_, AppState>, job_id: String) -> bool {
 }
 
 #[tauri::command]
+fn cancel_all_jobs(state: State<'_, AppState>) -> usize {
+    state.jobs.cancel_all()
+}
+
+#[tauri::command]
+fn retry_job(state: State<'_, AppState>, job_id: String) -> Option<String> {
+    state.jobs.retry(&job_id)
+}
+
+#[tauri::command]
+fn remove_job(state: State<'_, AppState>, job_id: String) -> bool {
+    state.jobs.remove(&job_id)
+}
+
+#[tauri::command]
+fn clear_finished_jobs(state: State<'_, AppState>) -> usize {
+    state.jobs.clear_finished()
+}
+
+#[tauri::command]
 fn get_settings(state: State<'_, AppState>) -> SettingsView {
     settings_view(&lock(&state.config))
 }
@@ -732,6 +752,10 @@ pub fn run() {
                     ..Default::default()
                 },
             );
+            // 重啟後接續未完成的下載（對照原版 download_queue.csv）。
+            jobs.attach_queue(javdl_config::queue_path());
+            let resume_jobs = jobs.clone();
+            tauri::async_runtime::spawn(async move { resume_jobs.resume_queue() });
             let watcher = javdl_service::watcher::Watcher::load(
                 javdl_config::config_path().with_file_name("watch.json"),
                 jobs.clone(),
@@ -776,6 +800,10 @@ pub fn run() {
             enqueue_download,
             list_jobs,
             cancel_job,
+            cancel_all_jobs,
+            retry_job,
+            remove_job,
+            clear_finished_jobs,
             get_settings,
             fetch_subtitle,
             list_history,
