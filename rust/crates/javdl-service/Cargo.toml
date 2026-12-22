@@ -9,6 +9,7 @@ description = "共用服務層：下載流程與工作管理"
 [dependencies]
 anyhow = "1"
 axum = "0.8"
+futures = "0.3"
 getrandom = "0.4"
 javdl-core = { path = "../javdl-core" }
 javdl-download = { path = "../javdl-download" }

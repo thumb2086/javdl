@@ -205,15 +205,28 @@ where
 
 // ── 直接 MP4 ───────────────────────────────────────────────────
 
-/// 單一 MP4：先探測 Range，支援就從 `.part` 續傳，最後驗證大小。
-async fn download_direct_mp4(
+/// 多連線分段下載的門檻與上限（對照原版最多 4 條 Range）。
+const MULTI_PART_MIN_BYTES: u64 = 8 * 1024 * 1024;
+const MULTI_PART_MAX: usize = 4;
+
+/// 單一 MP4：先探測 Range。
+///
+/// 檔案夠大且伺服器支援 Range 時，多連線分段下載（每段各自續傳）；
+/// 否則從 `.part` 單連線續傳，最後驗證大小。
+#[allow(clippy::too_many_arguments)]
+async fn download_direct_mp4<F>(
     client: &HttpClient,
     url: &Url,
     headers: &[(String, String)],
     output: &Path,
     name: &str,
+    workers: usize,
     cancel: &AtomicBool,
-) -> Result<DownloadOutcome> {
+    on_progress: F,
+) -> Result<DownloadOutcome>
+where
+    F: Fn(Progress),
+{
     let destination = output.join(format!("{name}.mp4"));
     if destination.exists() {
         return Ok(DownloadOutcome {
@@ -229,6 +242,36 @@ async fn download_direct_mp4(
         .await
         .with_context(|| format!("探測 MP4 失敗: {url}"))?;
     let supports_range = probe.is_partial;
+    let total = probe.content_range.and_then(|range| range.total);
+
+    // 大檔且支援 Range：多連線分段（失敗就退回單連線續傳）。
+    if supports_range
+        && workers > 1
+        && let Some(total) = total
+        && total >= MULTI_PART_MIN_BYTES
+    {
+        let parts = workers.min(MULTI_PART_MAX);
+        if let Ok(size) = download_multi_part(
+            client,
+            url,
+            headers,
+            &part,
+            total,
+            parts,
+            cancel,
+            on_progress,
+        )
+        .await
+            && size == total
+        {
+            std::fs::rename(&part, &destination)?;
+            return Ok(DownloadOutcome {
+                path: destination,
+                segments: parts,
+                bytes: size,
+            });
+        }
+    }
 
     // 最多嘗試 3 次；每次從 `.part` 現有大小續傳。
     let mut attempt = 0;
@@ -284,6 +327,97 @@ async fn download_direct_mp4(
         segments: 1,
         bytes: size,
     })
+}
+
+/// 多連線分段下載：每段寫到 `{part}.partN`，可各自續傳，全部完成後併成 `.part`。
+#[allow(clippy::too_many_arguments)]
+async fn download_multi_part<F>(
+    client: &HttpClient,
+    url: &Url,
+    headers: &[(String, String)],
+    part: &Path,
+    total: u64,
+    parts: usize,
+    cancel: &AtomicBool,
+    on_progress: F,
+) -> Result<u64>
+where
+    F: Fn(Progress),
+{
+    use futures::StreamExt;
+    use futures::stream::FuturesUnordered;
+
+    let chunk_size = total.div_ceil(parts as u64);
+    let specs: Vec<(PathBuf, u64, u64)> = (0..parts as u64)
+        .map(|index| {
+            let start = index * chunk_size;
+            let end = ((index + 1) * chunk_size).min(total) - 1;
+            (part.with_extension(format!("part{index}")), start, end)
+        })
+        .filter(|(_, start, _)| *start < total)
+        .collect();
+    let total_parts = specs.len();
+    let started = std::time::Instant::now();
+
+    let mut pending = FuturesUnordered::new();
+    for (chunk_path, start, end) in &specs {
+        pending.push(async move {
+            let expected = end - start + 1;
+            let existing = std::fs::metadata(chunk_path)
+                .map(|meta| meta.len())
+                .unwrap_or(0)
+                .min(expected);
+            if existing < expected {
+                let file = OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(chunk_path)?;
+                let info = client
+                    .download_range_to_writer(
+                        url,
+                        headers,
+                        Some(start + existing),
+                        Some(*end),
+                        cancel,
+                        file,
+                    )
+                    .await?;
+                if existing + info.written != expected {
+                    return Err(anyhow!(
+                        "分段不完整：{}/{expected} bytes",
+                        existing + info.written
+                    ));
+                }
+            }
+            Ok::<(), anyhow::Error>(())
+        });
+    }
+
+    // 每完成一段就回報一次進度。
+    let mut done = 0_usize;
+    while let Some(result) = pending.next().await {
+        result?;
+        done += 1;
+        let bytes = ((done as u64) * chunk_size).min(total);
+        on_progress(Progress {
+            completed: done,
+            total: total_parts,
+            bytes_per_second: bytes as f64 / started.elapsed().as_secs_f64().max(0.001),
+        });
+    }
+
+    // 依序併成完整檔案。
+    let mut target = File::create(part)?;
+    for (chunk_path, _, _) in &specs {
+        let mut source = File::open(chunk_path)?;
+        std::io::copy(&mut source, &mut target)?;
+    }
+    target.sync_all()?;
+    drop(target);
+    for (chunk_path, _, _) in &specs {
+        let _ = std::fs::remove_file(chunk_path);
+    }
+    Ok(std::fs::metadata(part)?.len())
 }
 
 // ── 入口 ──────────────────────────────────────────────────────
@@ -393,7 +527,17 @@ where
             .await
         }
         PlaybackSource::DirectMp4 { url, headers } => {
-            download_direct_mp4(client, &url, &headers, &request.output, &name, cancel).await
+            download_direct_mp4(
+                client,
+                &url,
+                &headers,
+                &request.output,
+                &name,
+                workers,
+                cancel,
+                on_progress,
+            )
+            .await
         }
         PlaybackSource::Embed { server, .. } => Err(anyhow!("播放器入口尚未解析: {server}")),
     };
@@ -528,7 +672,9 @@ mod tests {
             &[],
             &output,
             "video",
+            4,
             &AtomicBool::new(false),
+            |_| {},
         )
         .await
         .unwrap();
@@ -549,10 +695,38 @@ mod tests {
             &[],
             &output,
             "video",
+            4,
             &AtomicBool::new(false),
+            |_| {},
         )
         .await
         .unwrap();
+        assert_eq!(std::fs::read(outcome.path).unwrap(), data);
+        assert!(!output.join("video.mp4.part").exists());
+    }
+
+    #[tokio::test]
+    async fn direct_mp4_multi_part_downloads_whole_file() {
+        // 超過多連線門檻（8 MB），確認分段下載後併檔正確。
+        let data: Vec<u8> = (0..MULTI_PART_MIN_BYTES as usize + 1234)
+            .map(|index| (index % 251) as u8)
+            .collect();
+        let url = Url::parse(&spawn_server(data.clone())).unwrap();
+        let output = test_directory("direct-multi");
+        let client = HttpClient::new(ClientOptions::default()).unwrap();
+        let outcome = download_direct_mp4(
+            &client,
+            &url,
+            &[],
+            &output,
+            "video",
+            4,
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome.segments, 4);
         assert_eq!(std::fs::read(outcome.path).unwrap(), data);
         assert!(!output.join("video.mp4.part").exists());
     }

@@ -395,12 +395,18 @@ impl HttpClient {
             return Err(HttpError::Status(status.as_u16()));
         }
         let is_partial = status == wreq::StatusCode::PARTIAL_CONTENT;
+        let content_range = response
+            .headers()
+            .get(wreq::header::CONTENT_RANGE)
+            .and_then(|value| value.to_str().ok())
+            .and_then(parse_content_range);
         // wreq 只暴露最終請求的 Uri；重導向後它是最後一次請求的位址。
         let final_url = Url::parse(&response.uri().to_string()).unwrap_or_else(|_| url.clone());
         let bytes = response.bytes().await?;
         Ok(Downloaded {
             bytes: bytes.to_vec(),
             is_partial,
+            content_range,
             final_url,
         })
     }
@@ -416,14 +422,32 @@ impl HttpClient {
         headers: &[(String, String)],
         range_start: Option<u64>,
         cancel: &AtomicBool,
+        writer: W,
+    ) -> Result<StreamInfo, HttpError> {
+        self.download_range_to_writer(url, headers, range_start, None, cancel, writer)
+            .await
+    }
+
+    /// 與 [`HttpClient::download_to_writer`] 相同，但可指定結束 byte（含）。
+    ///
+    /// 用於多連線分段下載；伺服器忽略結束範圍時會在收到預期長度後停止。
+    pub async fn download_range_to_writer<W: Write>(
+        &self,
+        url: &Url,
+        headers: &[(String, String)],
+        range_start: Option<u64>,
+        range_end: Option<u64>,
+        cancel: &AtomicBool,
         mut writer: W,
     ) -> Result<StreamInfo, HttpError> {
         if cancel.load(Ordering::Relaxed) {
             return Err(HttpError::Cancelled);
         }
         let mut all = headers.to_vec();
-        if let Some(start) = range_start {
-            all.push(("Range".to_owned(), format!("bytes={start}-")));
+        if range_start.is_some() || range_end.is_some() {
+            let start = range_start.unwrap_or(0);
+            let end = range_end.map(|end| end.to_string()).unwrap_or_default();
+            all.push(("Range".to_owned(), format!("bytes={start}-{end}")));
         }
         all.push(("Accept-Encoding".to_owned(), "identity".to_owned()));
 
@@ -456,13 +480,27 @@ impl HttpClient {
 
         let mut stream = response.bytes_stream();
         let mut written = 0_u64;
+        // 伺服器若忽略結束範圍，收到預期長度就停止。
+        let expected = match (range_start, range_end) {
+            (_, Some(end)) => {
+                let start = content_range.map(|range| range.start).unwrap_or(0);
+                Some(end.saturating_sub(start) + 1)
+            }
+            _ => None,
+        };
         while let Some(chunk) = stream.next().await {
             if cancel.load(Ordering::Relaxed) {
                 return Err(HttpError::Cancelled);
             }
             let chunk = chunk?;
-            writer.write_all(&chunk)?;
-            written += chunk.len() as u64;
+            let allowed = expected
+                .map(|expected| (expected - written).min(chunk.len() as u64) as usize)
+                .unwrap_or(chunk.len());
+            writer.write_all(&chunk[..allowed])?;
+            written += allowed as u64;
+            if expected.is_some_and(|expected| written >= expected) {
+                break;
+            }
         }
         writer.flush()?;
         Ok(StreamInfo {
@@ -515,6 +553,8 @@ pub struct Downloaded {
     pub bytes: Vec<u8>,
     /// 伺服器是否真的回 `206 Partial Content`。
     pub is_partial: bool,
+    /// 回應的 `Content-Range`（有 Range 請求且伺服器支援時）。
+    pub content_range: Option<ContentRange>,
     /// 跟隨重導向後的最終網址；相對網址要用它解析。
     pub final_url: Url,
 }
