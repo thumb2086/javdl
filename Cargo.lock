@@ -2378,7 +2378,7 @@ dependencies = [
 
 [[package]]
 name = "javdl-app"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "anyhow",
  "clap",
@@ -2396,7 +2396,7 @@ dependencies = [
 
 [[package]]
 name = "javdl-config"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "dirs",
  "serde",
@@ -2405,7 +2405,7 @@ dependencies = [
 
 [[package]]
 name = "javdl-core"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "fancy-regex",
  "html-escape 0.2.15",
@@ -2440,7 +2440,7 @@ dependencies = [
 
 [[package]]
 name = "javdl-download"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "futures",
  "javdl-hls",
@@ -2451,7 +2451,7 @@ dependencies = [
 
 [[package]]
 name = "javdl-hls"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "aes",
  "cbc",
@@ -2460,7 +2460,7 @@ dependencies = [
 
 [[package]]
 name = "javdl-http"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "futures-util",
  "tokio",
@@ -2471,7 +2471,7 @@ dependencies = [
 
 [[package]]
 name = "javdl-mcp"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "anyhow",
  "axum",
@@ -2496,7 +2496,7 @@ dependencies = [
 
 [[package]]
 name = "javdl-metadata"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "html-escape 0.3.1",
  "javdl-core",
@@ -2507,7 +2507,7 @@ dependencies = [
 
 [[package]]
 name = "javdl-preview"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "axum",
  "getrandom 0.4.4",
@@ -2519,7 +2519,7 @@ dependencies = [
 
 [[package]]
 name = "javdl-service"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "anyhow",
  "axum",
@@ -2538,7 +2538,7 @@ dependencies = [
 
 [[package]]
 name = "javdl-sites"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "base64 0.23.1",
  "fancy-regex",
@@ -2553,7 +2553,7 @@ dependencies = [
 
 [[package]]
 name = "javdl-subtitle"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "base64 0.23.1",
  "encoding_rs",

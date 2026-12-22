@@ -54,7 +54,7 @@ pub struct JobSnapshot {
 pub const DEFAULT_CONCURRENT_JOBS: usize = 2;
 
 /// 下載資源上限。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JobLimits {
     /// 同時執行的下載工作數。
     pub concurrent_jobs: usize,
@@ -62,6 +62,8 @@ pub struct JobLimits {
     pub global_segments: usize,
     /// 全域速度上限（bytes/秒）；0 表示不限。
     pub speed_limit_bps: u64,
+    /// 檔名模式：`full` 或 `code-only`。
+    pub filename_mode: String,
 }
 
 impl Default for JobLimits {
@@ -70,6 +72,7 @@ impl Default for JobLimits {
             concurrent_jobs: DEFAULT_CONCURRENT_JOBS,
             global_segments: 8,
             speed_limit_bps: 0,
+            filename_mode: "full".to_owned(),
         }
     }
 }
@@ -122,24 +125,23 @@ impl JobManager {
         history: Option<History>,
         limits: JobLimits,
     ) -> Self {
+        let concurrent = limits.concurrent_jobs.max(1);
+        let segments = limits.global_segments.max(1);
+        let speed_limit_bps = limits.speed_limit_bps;
         Self {
             inner: Arc::new(Inner {
                 client,
                 output_root: output_root.into(),
                 history,
                 limits,
-                permits: std::sync::RwLock::new(Arc::new(Semaphore::new(
-                    limits.concurrent_jobs.max(1),
-                ))),
-                segment_permits: Arc::new(Semaphore::new(limits.global_segments.max(1))),
+                permits: std::sync::RwLock::new(Arc::new(Semaphore::new(concurrent))),
+                segment_permits: Arc::new(Semaphore::new(segments)),
                 jobs: Mutex::new(HashMap::new()),
                 cancels: Mutex::new(HashMap::new()),
                 requests: Mutex::new(HashMap::new()),
                 embed_resolver: Mutex::new(None),
                 queue_path: Mutex::new(None),
-                rate_limiter: Arc::new(javdl_download::engine::RateLimiter::new(
-                    limits.speed_limit_bps,
-                )),
+                rate_limiter: Arc::new(javdl_download::engine::RateLimiter::new(speed_limit_bps)),
                 next_id: AtomicU64::new(1),
             }),
         }
@@ -237,6 +239,7 @@ impl JobManager {
                     speed_limit_bps: inner.limits.speed_limit_bps,
                     rate_limiter: Some(inner.rate_limiter.clone()),
                     embed_resolver,
+                    filename_mode: inner.limits.filename_mode.clone(),
                 },
                 on_progress,
             )

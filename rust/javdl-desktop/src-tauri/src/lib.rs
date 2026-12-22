@@ -44,6 +44,7 @@ struct SettingsView {
     proxy_mode: String,
     update_endpoint: Option<String>,
     speed_limit_kbps: u64,
+    filename_mode: String,
     subtitle_enabled: bool,
     subtitle_languages: Vec<String>,
     subtitle_translation: String,
@@ -63,6 +64,7 @@ fn settings_view(config: &AppConfig) -> SettingsView {
         proxy_mode: config.proxy_mode.clone(),
         update_endpoint: config.update_endpoint.clone(),
         speed_limit_kbps: config.speed_limit_kbps,
+        filename_mode: config.filename_mode.clone(),
         subtitle_enabled: config.subtitle.enabled,
         subtitle_languages: config.subtitle.languages.clone(),
         subtitle_translation: config.subtitle.translation.clone(),
@@ -90,6 +92,7 @@ struct SettingsUpdate {
     proxy: String,
     proxy_mode: Option<String>,
     speed_limit_kbps: u64,
+    filename_mode: Option<String>,
     subtitle_enabled: Option<bool>,
     subtitle_languages: Option<Vec<String>>,
     subtitle_translation: Option<String>,
@@ -121,6 +124,9 @@ fn save_settings(
     };
     if let Some(mode) = settings.proxy_mode {
         config.proxy_mode = mode;
+    }
+    if let Some(mode) = settings.filename_mode {
+        config.filename_mode = mode;
     }
     if let Some(enabled) = settings.subtitle_enabled {
         config.subtitle.enabled = enabled;
@@ -1042,6 +1048,7 @@ pub fn run() {
                 javdl_service::jobs::JobLimits {
                     concurrent_jobs: config.concurrent_jobs,
                     speed_limit_bps: config.speed_limit_kbps.saturating_mul(1024),
+                    filename_mode: config.filename_mode.clone(),
                     ..Default::default()
                 },
             );

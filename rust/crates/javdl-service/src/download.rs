@@ -37,6 +37,8 @@ pub struct DownloadContext {
     pub rate_limiter: Option<std::sync::Arc<javdl_download::engine::RateLimiter>>,
     /// 播放器入口需要執行站方程式的解析器（桌面 App 用隱藏 WebView）。
     pub embed_resolver: Option<EmbedResolver>,
+    /// 檔名模式：`full` 或 `code-only`（空字串視為 `full`）。
+    pub filename_mode: String,
 }
 
 /// 把站點播放器入口（Embed）解析成真正的播放來源。
@@ -521,7 +523,10 @@ where
     } = resolve_source_with(client, &request.url, context.embed_resolver.as_ref()).await?;
     let workers = request.workers.min(worker_cap.unwrap_or(usize::MAX)).max(1);
 
-    let name = javdl_core::filename::sanitize_filename(&request.name.clone().unwrap_or(title));
+    let name =
+        javdl_core::filename::sanitize_filename(&request.name.clone().unwrap_or_else(|| {
+            javdl_core::filename::apply_filename_mode(&title, &context.filename_mode)
+        }));
     let name = if name.is_empty() {
         "video".to_owned()
     } else {

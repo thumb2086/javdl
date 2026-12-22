@@ -356,6 +356,13 @@
               <span>速度上限 KB/s（0=不限）</span>
               <input id="settings-speed" type="number" min="0" step="64" />
             </label>
+            <label class="field">
+              <span>檔名模式</span>
+              <select id="settings-filename-mode">
+                <option value="full">番號＋標題</option>
+                <option value="code-only">只有番號</option>
+              </select>
+            </label>
           </div>
           <div class="actions">
             <button id="settings-save" type="button" class="primary">儲存</button>

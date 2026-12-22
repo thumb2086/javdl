@@ -27,6 +27,21 @@ fn translate_illegal(character: char) -> char {
 
 /// 保留來源標題的可讀性，同時讓它能在 Windows 上使用。
 ///
+/// 檔名主體的最大位元組數（保留副檔名與 `.part` 後綴的空間）。
+const MAX_NAME_BYTES: usize = 240;
+
+/// 依位元組上限截斷，不切開 UTF-8 字元。
+fn truncate_bytes(value: &str, max: usize) -> &str {
+    if value.len() <= max {
+        return value;
+    }
+    let mut end = max;
+    while end > 0 && !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    &value[..end]
+}
+
 /// 對照 `_sanitize_filename`：
 /// 1. 解 HTML entity。
 /// 2. 控制字元換成空白。
@@ -34,6 +49,7 @@ fn translate_illegal(character: char) -> char {
 /// 4. 去頭尾空白。
 /// 5. 結尾的點換成全形句點。
 /// 6. 命中裝置保留名稱就加底線。
+/// 7. 超過 240 位元組就截斷（Windows 路徑上限；原版也會截斷）。
 pub fn sanitize_filename(value: &str) -> String {
     let decoded = html_escape::decode_html_entities(value);
     let replaced: String = decoded
@@ -61,7 +77,7 @@ pub fn sanitize_filename(value: &str) -> String {
     if WINDOWS_RESERVED_NAMES.contains(&stem.as_str()) {
         name.insert(0, '_');
     }
-    name
+    truncate_bytes(&name, MAX_NAME_BYTES).trim_end().to_owned()
 }
 
 /// 套用檔名模式。
@@ -119,5 +135,17 @@ mod tests {
         assert_eq!(apply_filename_mode("ABC-123", "code-only"), "ABC-123");
         assert_eq!(apply_filename_mode("", "code-only"), "");
         assert_eq!(apply_filename_mode("ABC-123 標題", "title"), "ABC-123 標題");
+    }
+
+    #[test]
+    fn truncates_long_names_on_char_boundaries() {
+        // 每個「標」是 3 bytes；240 可被 3 整除，剛好 80 個字。
+        let long = "標".repeat(100);
+        let name = sanitize_filename(&long);
+        assert!(name.len() <= MAX_NAME_BYTES);
+        assert!(name.is_char_boundary(name.len()));
+        assert_eq!(name.chars().count(), 80);
+        // 短名稱不受影響。
+        assert_eq!(sanitize_filename("ABC-123 標題"), "ABC-123 標題");
     }
 }

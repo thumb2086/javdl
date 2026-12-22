@@ -67,6 +67,7 @@ const settingsSubtitleTranslation = document.querySelector<HTMLSelectElement>("#
 const settingsSubtitleProvider = document.querySelector<HTMLSelectElement>("#settings-subtitle-provider")!;
 const settingsSubtitleModel = document.querySelector<HTMLInputElement>("#settings-subtitle-model")!;
 const settingsSubtitleTarget = document.querySelector<HTMLSelectElement>("#settings-subtitle-target")!;
+const settingsFilenameMode = document.querySelector<HTMLSelectElement>("#settings-filename-mode")!;
 const settingsSpeed = document.querySelector<HTMLInputElement>("#settings-speed")!;
 const settingsSave = document.querySelector<HTMLButtonElement>("#settings-save")!;
 const settingsMessage = document.querySelector<HTMLElement>("#settings-message")!;
@@ -99,6 +100,7 @@ interface SettingsView {
   subtitle_provider: string;
   subtitle_model: string;
   subtitle_target: string;
+  filename_mode: string;
   cf_overrides: CfOverride[];
 }
 
@@ -455,6 +457,7 @@ function applySettings(settings: SettingsView): void {
   settingsSubtitleProvider.value = settings.subtitle_provider;
   settingsSubtitleModel.value = settings.subtitle_model;
   settingsSubtitleTarget.value = settings.subtitle_target;
+  settingsFilenameMode.value = settings.filename_mode;
   // 翻譯卡片沿用設定頁的預設值。
   translateProvider.value = settings.subtitle_provider;
   translateTarget.value = settings.subtitle_target;
@@ -537,6 +540,7 @@ settingsSave.addEventListener("click", async () => {
         subtitleProvider: settingsSubtitleProvider.value,
         subtitleModel: settingsSubtitleModel.value.trim(),
         subtitleTarget: settingsSubtitleTarget.value,
+        filenameMode: settingsFilenameMode.value,
       },
     });
     applySettings(settings);

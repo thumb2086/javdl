@@ -27,6 +27,8 @@ pub struct AppConfig {
     pub workers: usize,
     /// 同時執行的下載工作數（1–32）。
     pub concurrent_jobs: usize,
+    /// 檔名模式：`full`（番號＋標題）或 `code-only`（只留番號）。
+    pub filename_mode: String,
     /// 預設畫質偏好。
     pub quality: String,
     /// 代理網址；`None` 表示直連。
@@ -51,6 +53,7 @@ impl Default for AppConfig {
             output_root: default_output_root(),
             workers: 4,
             concurrent_jobs: 2,
+            filename_mode: "full".to_owned(),
             quality: "highest".to_owned(),
             proxy: None,
             proxy_mode: "manual".to_owned(),
@@ -156,6 +159,9 @@ impl AppConfig {
         self.concurrent_jobs = self.concurrent_jobs.clamp(1, 32);
         if !matches!(self.proxy_mode.as_str(), "manual" | "system" | "direct") {
             self.proxy_mode = "manual".to_owned();
+        }
+        if !matches!(self.filename_mode.as_str(), "full" | "code-only") {
+            self.filename_mode = "full".to_owned();
         }
         self.speed_limit_kbps = self.speed_limit_kbps.min(1_000_000);
         if !QUALITY_VALUES.contains(&self.quality.as_str()) {
