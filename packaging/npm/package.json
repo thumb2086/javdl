@@ -1,6 +1,6 @@
 {
   "name": "@thumb2087/javdl",
-  "version": "0.1.14",
+  "version": "0.1.15",
   "description": "Rust JAV Downloader CLI（npm 啟動器）",
   "license": "Apache-2.0",
   "repository": {
