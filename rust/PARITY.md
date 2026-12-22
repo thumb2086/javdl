@@ -18,15 +18,18 @@
 | 書籤／收藏 | `javdl-service::bookmarks` | done | 版本化 JSON、URL 去重 |
 | `jable_smalltool.py`（監控） | `javdl-service::watcher` | done | 間隔排程、去重、自動排入下載 |
 | `config.py` | `javdl-config` | done（格式自訂） | ADR-005：自己的版本化 JSON，不沿用舊格式 |
-| `updater.py` | `installer-updater` | done（需公開 repo） | Tauri updater、簽章金鑰、App 內檢查／安裝；Release CI 產生 `latest.json` |
-| i18n（英文／中文） | 前端 | done（介面文字；Rust 錯誤訊息仍為中文） | `src/i18n.ts`，語言選擇存 localStorage |
+| `updater.py` | `javdl-desktop`（tauri-plugin-updater）＋`javdl-mcp` | done | 簽章金鑰、App 內檢查／安裝、Release CI 產生 `latest.json`；2026-12-22 實測 0.1.0→0.1.1→0.1.2；MCP 另有 `check_update`／`install_update` |
+| i18n（英文／中文） | 前端 | 部分 | `src/i18n.ts`（zh／en，存 localStorage）；站點名稱等 `site_i18n`／`locales.py` 資料尚未移植，Rust 錯誤訊息仍為中文 |
 | ASR／本機翻譯 | `javdl-subtitle` | 不在範圍 | 使用者 2026-12-22 決定不需要 |
-| `docker_cli.py`、Docker 映像 | `javdl mcp`／CLI | 部分 | CLI 與 MCP 已有；Docker 映像待做 |
-| MCP | `javdl-mcp` | done（原版沒有） | stdio＋本機 HTTP，5 個工具 |
-| npm 啟動器 | `packaging/npm` | done | 已發佈 `@thumb2087/javdl@0.1.0`（`npx -y @thumb2087/javdl --version` 實測通過） |
+| `docker_cli.py`、Docker 映像 | `javdl mcp`／CLI | 部分 | CLI 與 MCP 已有、`Dockerfile` 已寫；Docker 映像尚未實際建置（Docker Desktop 未執行） |
+| MCP | `javdl-mcp` | done（原版沒有） | stdio＋本機 HTTP，10 個工具（下載、字幕、瀏覽、metadata、歷史、更新） |
+| npm 啟動器 | `packaging/npm` | done | 已發佈 `@thumb2087/javdl`（`npx -y @thumb2087/javdl --version` 實測通過；`javdl` 名稱被 npm 以與 `jade` 相似為由拒絕） |
+| 官方網站 | `site/`＋`.github/workflows/pages.yml` | done（原版沒有） | 比照 FetchJAV 網站版型：https://thumb2086.github.io/javdl/ |
 
 ## 已知阻塞
 
 1. **字幕 ASR／本機翻譯**：使用者 2026-12-22 決定不需要（不在範圍）。
-2. **自動更新**：App 端與簽章金鑰已完成；發佈時需要公開的 GitHub repo，並把私鑰設成 `TAURI_SIGNING_PRIVATE_KEY` secret（私鑰備份在 `C:\Users\CPXru\.thumb-secrets\javdl-updater.key`）。
-3. **Cloudflare**：MissAV／JableTV／SupJav 目前直接請求會 403；App 已提供登入視窗擷取 `cf_clearance`（與 UA 配對）。
+2. **自動更新**：已完成（公開 repo `thumb2086/javdl`、簽章金鑰已設為 GitHub secret，端到端實測通過）。
+3. **Cloudflare**：站點仍可能直接請求 403；App 已提供登入視窗擷取 `cf_clearance`（與 UA 配對）。SupJav 即使帶正常指紋也 403，已從 App 移除。
+4. **Docker 映像**：Docker Desktop 未執行，尚未建置。
+5. **HanimeTV**：播放需要執行站方 JS 產生簽章，靜態解析無法完成握手。
