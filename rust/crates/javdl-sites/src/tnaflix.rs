@@ -13,6 +13,12 @@
 //! - 標題：`og:title` → `<h1>` → `.video-title`／`.videoDetails h1` → `TnaFlix Video`。
 //! - 封面：`og:image` → `video[poster]` → `twitter:image`（前兩者排除 placeholder）。
 //! - 播放來源 headers：`Referer: <影片頁網址>`（原版 `_extra_headers`）。
+//! - 列表頁：`matches_listing` 對照 `_listing_url_allowed`（http(s)、本站主機、
+//!   非根路徑）；`parse_listing` 對照 `_parse_cards`：卡片選擇器
+//!   `div.col-xs-6…mb-3, div.col-xs-6`、`a[href]` 且 href 含 `video`、連結以首頁
+//!   為基準解析、封面依 `data-src` → `data-original` → `data-thumb` → `src`
+//!   （排除 placeholder 與 `.svg`）、標題 `img[alt]` → 路徑末段 → `TnaFlix Video`、
+//!   片長取 `.video-duration`／`.thumb-icon` 群。
 //!
 //! 與 Python 原版的差異：
 //! - 主機收緊成 `tnaflix.com`／`www.tnaflix.com` 精確比對；原版用
@@ -25,8 +31,13 @@
 //!   [`video_id`] 提供，`code` 放標題中的正規化番號（沒有就空字串），避免檔名
 //!   被純數字覆蓋。
 //! - 封面相對網址以影片頁為基準解析成絕對網址（原版原樣保留字串）。
-//! - 原版的 `ld+json` 片長（介面沒有片長欄位）與 `TnaFlixBrowser` 列表頁
-//!   （不在本 adapter 範圍）未移植。
+//! - 原版的 `ld+json` 片長未移植（介面沒有片長欄位）。
+//! - 列表頁：Python 的封面是字串（可能為空），這裡是 `Option<Url>`（空字串或
+//!   非 http(s) 為 `None`）；`date` 固定 `None`，因為原版 `_parse_cards` 不抽日期。
+//! - 非列表網址：Python `fetch_page` 回 `[]`，這裡 `parse_listing` 回
+//!   [`SiteError::UnsupportedUrl`]（Rust 介面有錯誤通道）。
+//! - 原版 `_listing_url_allowed` 不排除影片頁（只檢查非根路徑），這裡保持一致；
+//!   影片頁在 [`SiteAdapter::matches`] 已優先處理。
 //! - 請求標頭：原版 session 的 User-Agent／Accept／Accept-Language 由
 //!   `HttpClient` 的瀏覽器模擬提供，adapter 只負責播放來源的 Referer。
 //! - Cloudflare：`cf_clearance` 由外層 `HttpClient::set_cookie_override` 處理
@@ -46,7 +57,7 @@ use javdl_http::HttpClient;
 use scraper::{ElementRef, Html, Selector};
 use url::Url;
 
-use crate::{PlaybackSource, SiteAdapter, SiteError, SiteFuture, VideoPage};
+use crate::{ListingItem, PlaybackSource, SiteAdapter, SiteError, SiteFuture, VideoPage};
 
 pub struct TnaFlix;
 
@@ -75,6 +86,31 @@ static TWITTER_IMAGE: LazyLock<Selector> = LazyLock::new(|| {
 });
 static IFRAME: LazyLock<Selector> =
     LazyLock::new(|| Selector::parse("iframe[src]").expect("固定 selector"));
+
+// ── 列表頁 selector ────────────────────────────────────────────
+
+/// 原版 `_parse_cards` 的卡片選擇器。
+static LISTING_CARD: LazyLock<Selector> = LazyLock::new(|| {
+    Selector::parse("div.col-xs-6.col-md-4.col-lg-4.col-xl-3.mb-3, div.col-xs-6")
+        .expect("固定 selector")
+});
+static CARD_ANCHOR: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("a[href]").expect("固定 selector"));
+static CARD_IMAGE: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("img").expect("固定 selector"));
+/// 原版片長選擇器群（soupsieve 依文件順序回傳第一個命中）。
+static CARD_DURATION: LazyLock<Selector> = LazyLock::new(|| {
+    Selector::parse(
+        "span.video-duration, div.video-duration, \
+         span.thumb-icon.video-duration, div.thumb-icon.video-duration, \
+         span.thumb-icon, div.thumb-icon",
+    )
+    .expect("固定 selector")
+});
+
+/// 原版 `TNAFLIX_ROOT`：列表卡片的連結與封面一律以此為基準解析。
+const ROOT: &str = "https://www.tnaflix.com";
+static ROOT_URL: LazyLock<Url> = LazyLock::new(|| Url::parse(ROOT).expect("固定根網址"));
 
 // ── 固定 regex ──────────────────────────────────────────────────
 
@@ -294,6 +330,102 @@ fn extract_cover(document: &Html, page_url: &Url) -> Option<Url> {
     matches!(cover.scheme(), "http" | "https").then_some(cover)
 }
 
+// ── 列表頁 ──────────────────────────────────────────────────────
+
+/// 對照 `_listing_url_allowed`：http(s)、本站主機、且路徑不是根（`/`）。
+///
+/// 原版用 `'tnaflix.com' in host`；這裡沿用本檔既有的嚴格主機清單 [`HOSTS`]。
+/// 原版也不排除影片頁，這裡同樣不排除（影片頁在 `matches` 已優先處理）。
+fn is_listing_url(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https")
+        && HOSTS.contains(&url.host_str().unwrap_or(""))
+        && !url.path().trim_end_matches('/').is_empty()
+}
+
+/// BeautifulSoup `get_text(strip=True)`：逐一 trim 文字節點再串接。
+fn stripped_text(element: &ElementRef<'_>) -> String {
+    element.text().map(str::trim).collect()
+}
+
+/// 卡片封面：`data-src` → `data-original` → `data-thumb` → `src`，跳過空值、
+/// placeholder 與 `.svg`，再以首頁為基準解析（只留 http(s)）。
+fn card_cover(anchor: &ElementRef<'_>) -> Option<Url> {
+    let image = anchor.select(&CARD_IMAGE).next()?;
+    for attr in ["data-src", "data-original", "data-thumb", "src"] {
+        let raw = image.value().attr(attr).unwrap_or("").trim();
+        if raw.is_empty()
+            || raw.to_ascii_lowercase().contains("placeholder")
+            || raw.ends_with(".svg")
+        {
+            continue;
+        }
+        let resolved = ROOT_URL.join(raw).ok()?;
+        return matches!(resolved.scheme(), "http" | "https").then_some(resolved);
+    }
+    None
+}
+
+/// 卡片標題：`img[alt]` → 連結路徑末段（`-`／`_` 換空白）→ `TnaFlix Video`。
+fn card_title(anchor: &ElementRef<'_>, href: &str) -> String {
+    let alt = anchor
+        .select(&CARD_IMAGE)
+        .next()
+        .and_then(|image| image.value().attr("alt"))
+        .map(clean_text)
+        .unwrap_or_default();
+    if !alt.is_empty() {
+        return alt;
+    }
+    let slug = if href.contains('/') {
+        href.trim_end_matches('/').rsplit('/').next().unwrap_or("")
+    } else {
+        ""
+    };
+    let slug = slug.replace(['-', '_'], " ");
+    let slug = slug.trim();
+    if !slug.is_empty() {
+        return slug.to_owned();
+    }
+    "TnaFlix Video".to_owned()
+}
+
+/// 卡片片長：第一個命中的片長元素，`get_text(strip=True)` 後 `_clean`。
+fn card_duration(card: &ElementRef<'_>) -> Option<String> {
+    card.select(&CARD_DURATION)
+        .next()
+        .map(|element| clean_text(&stripped_text(&element)))
+        .filter(|text| !text.is_empty())
+}
+
+/// 對照 `_parse_cards`：解析列表頁的影片卡片，依絕對網址去重。
+fn parse_cards(document: &Html) -> Vec<ListingItem> {
+    let mut seen = HashSet::new();
+    let mut items = Vec::new();
+    for card in document.select(&LISTING_CARD) {
+        let Some(anchor) = card.select(&CARD_ANCHOR).next() else {
+            continue;
+        };
+        let href = anchor.value().attr("href").unwrap_or("");
+        if href.is_empty() || !href.contains("video") {
+            continue;
+        }
+        let Ok(link) = ROOT_URL.join(href) else {
+            continue;
+        };
+        if !matches!(link.scheme(), "http" | "https") || !seen.insert(link.clone()) {
+            continue;
+        }
+        items.push(ListingItem {
+            url: link,
+            title: card_title(&anchor, href),
+            cover: card_cover(&anchor),
+            duration: card_duration(&card),
+            date: None,
+        });
+    }
+    items
+}
+
 // ── Embed ─────────────────────────────────────────────────────
 
 /// `tnaflix.com` 或任一子網域。
@@ -391,6 +523,18 @@ impl SiteAdapter for TnaFlix {
 
     fn matches(&self, url: &Url) -> bool {
         video_id(url).is_some()
+    }
+
+    fn matches_listing(&self, url: &Url) -> bool {
+        is_listing_url(url)
+    }
+
+    fn parse_listing(&self, url: &Url, html: &str) -> Result<Vec<ListingItem>, SiteError> {
+        // 原版 `fetch_page` 對不允許的網址回 `[]`；Rust 介面有錯誤通道，回報清楚。
+        if !is_listing_url(url) {
+            return Err(SiteError::UnsupportedUrl);
+        }
+        Ok(parse_cards(&Html::parse_document(html)))
     }
 
     fn page_url(&self, base: &Url, page: u32) -> Url {
@@ -829,6 +973,163 @@ mod tests {
                 assert_eq!(headers, &[("Referer".to_owned(), page_url().to_string())]);
             }
             other => panic!("預期 MP4，得到 {other:?}"),
+        }
+    }
+
+    // ── 列表頁 ────────────────────────────────────────────────
+
+    const LISTING: &str = r#"<html><body>
+    <div class="col-xs-6 col-md-4 col-lg-4 col-xl-3 mb-3">
+      <a href="/amateur-porn/test-video/video12345">
+        <img class="lazyload" src="/assets/img/video_cover_placeholder.jpg"
+             data-src="https://img.tnaflix.com/thumb/real_12345.jpg" alt="Test Title"/>
+        <span class="video-duration">12:34</span>
+      </a>
+    </div>
+    <div class="col-xs-6">
+      <a href="/asian-porn/other/video67890">
+        <img data-original="//img.tnaflix.com/thumb/67890.jpg" alt="  Second &amp; Title  "/>
+        <span class="thumb-icon video-duration">01:02:03</span>
+      </a>
+    </div>
+    </body></html>"#;
+
+    #[test]
+    fn parses_listing_cards() {
+        let items = TnaFlix
+            .parse_listing(&url("https://www.tnaflix.com/amateur-porn"), LISTING)
+            .unwrap();
+        assert_eq!(items.len(), 2);
+
+        // 連結以首頁為基準解析；data-src 優先於 placeholder 的 src。
+        assert_eq!(
+            items[0].url.as_str(),
+            "https://www.tnaflix.com/amateur-porn/test-video/video12345"
+        );
+        assert_eq!(items[0].title, "Test Title");
+        assert_eq!(
+            items[0].cover,
+            Some(url("https://img.tnaflix.com/thumb/real_12345.jpg"))
+        );
+        assert_eq!(items[0].duration.as_deref(), Some("12:34"));
+        assert_eq!(items[0].date, None);
+
+        // 只有 col-xs-6 的卡片也算；data-original 是第二順位；alt 做 entity 解碼。
+        assert_eq!(
+            items[1].url.as_str(),
+            "https://www.tnaflix.com/asian-porn/other/video67890"
+        );
+        assert_eq!(items[1].title, "Second & Title");
+        assert_eq!(
+            items[1].cover,
+            Some(url("https://img.tnaflix.com/thumb/67890.jpg"))
+        );
+        assert_eq!(items[1].duration.as_deref(), Some("01:02:03"));
+    }
+
+    #[test]
+    fn listing_cards_fall_back_when_fields_missing() {
+        let html = r#"
+        <div class="col-xs-6">
+          <a href="/hd-videos/video-abc_def"><img src="/assets/img/placeholder.svg"/></a>
+        </div>
+        <div class="col-xs-6"><a href="/hd-videos/no-image/video2"></a></div>
+        <div class="col-xs-6"><a>沒有 href</a></div>
+        <div class="col-xs-6"><a href="/tags/photo/123">不是影片</a></div>
+        <div class="col-xs-6"><a href="/hd-videos/dup"><img alt="Dup"/></a></div>
+        <div class="col-xs-6"><a href="/hd-videos/dup"><img alt="Dup again"/></a></div>"#;
+        let items = TnaFlix
+            .parse_listing(&url("https://www.tnaflix.com/hd-videos"), html)
+            .unwrap();
+        // 沒有 anchor、href 不含 video、重複網址的卡片都跳過。
+        assert_eq!(items.len(), 3);
+
+        // 沒有 alt → 路徑末段：`-`／`_` 換空白。
+        assert_eq!(items[0].title, "video abc def");
+        // `.svg` 封面被跳過。
+        assert_eq!(items[0].cover, None);
+        assert_eq!(items[0].duration, None);
+
+        assert_eq!(items[1].title, "video2");
+        assert_eq!(items[1].cover, None);
+
+        // 重複網址只留第一張。
+        assert_eq!(
+            items[2].url.as_str(),
+            "https://www.tnaflix.com/hd-videos/dup"
+        );
+        assert_eq!(items[2].title, "Dup");
+    }
+
+    #[test]
+    fn listing_cover_prefers_lazy_attributes() {
+        let html = r#"
+        <div class="col-xs-6"><a href="/a/video1">
+          <img src="https://img.tnaflix.com/placeholder.jpg"
+               data-thumb="https://img.tnaflix.com/thumb.svg"
+               data-original="https://img.tnaflix.com/original.jpg"/>
+        </a></div>
+        <div class="col-xs-6"><a href="/a/video2">
+          <img src="/rel/cover.jpg" alt="Relative"/>
+        </a></div>"#;
+        let items = TnaFlix
+            .parse_listing(&url("https://www.tnaflix.com/asian-porn/2"), html)
+            .unwrap();
+        // data-src 缺席 → data-original（data-thumb 是 .svg 被跳過；src 是 placeholder）。
+        assert_eq!(
+            items[0].cover,
+            Some(url("https://img.tnaflix.com/original.jpg"))
+        );
+        // 相對封面以首頁為基準，不是列表頁。
+        assert_eq!(
+            items[1].cover,
+            Some(url("https://www.tnaflix.com/rel/cover.jpg"))
+        );
+    }
+
+    #[test]
+    fn rejects_non_listing_urls() {
+        let card = r#"<div class="col-xs-6"><a href="/x/video1"></a></div>"#;
+        for text in [
+            "https://www.tnaflix.com/",
+            "https://www.tnaflix.com",
+            "https://example.com/featured",
+            "ftp://www.tnaflix.com/featured",
+            // 嚴格主機：不是 tnaflix.com 的子網域。
+            "https://eviltnaflix.com/featured",
+        ] {
+            let candidate = url(text);
+            assert!(!TnaFlix.matches_listing(&candidate), "{text}");
+            assert_eq!(
+                TnaFlix.parse_listing(&candidate, card),
+                Err(SiteError::UnsupportedUrl),
+                "{text}"
+            );
+        }
+
+        for text in [
+            "https://www.tnaflix.com/featured",
+            "http://tnaflix.com/asian-porn",
+            "https://www.tnaflix.com/search.php?what=asian",
+            // 原版 `_listing_url_allowed` 只檢查非根路徑，影片頁也算允許。
+            "https://www.tnaflix.com/amateur-porn/x/video123",
+        ] {
+            assert!(TnaFlix.matches_listing(&url(text)), "{text}");
+        }
+    }
+
+    #[test]
+    fn empty_listing_is_empty() {
+        for html in [
+            "<html><body></body></html>",
+            r#"<div class="col-xs-6">沒有連結</div>"#,
+        ] {
+            assert!(
+                TnaFlix
+                    .parse_listing(&url("https://www.tnaflix.com/featured"), html)
+                    .unwrap()
+                    .is_empty()
+            );
         }
     }
 }

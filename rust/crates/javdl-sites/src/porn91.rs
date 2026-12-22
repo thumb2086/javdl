@@ -23,18 +23,30 @@
 //!
 //! Cloudflare：`parse_video_page` 只做字串處理；被驗證的頁面由呼叫端先用
 //! `HttpClient::set_cookie_override("www.91porn.best", …)` 提供 clearance。
+//!
+//! 列表頁（`matches_listing`／`parse_listing`）：
+//! Python 原版沒有 91Porn 列表頁方法（`M3U8Crawler` 是下載器；全庫唯一的列表類別
+//! 是 JableTV 的 `JableTVList`，只取連結／標題／縮圖），所以這裡依 91porn.best 的
+//! 實際 HTML（Wayback 2022、2025 首頁快照）移植：
+//! - 卡片：`div#videos div.card`；91porn.com 經典版面 `div.videos-text-align` 為備援。
+//! - 網址：卡片內第一個通過 `video_id` 的連結（`/<數字>.html`）。
+//! - 標題：`div.lines a` → `span.video-title` → `div.video-title` → `img[alt]`。
+//! - 封面：`img[data-src]` 優先（lazy load 的 `src` 常是佔位圖），其次 `src`。
+//! - 片長：`div.imagelabel-bottom-left span.badge`、`span.duration`。
+//! - 日期：`<time datetime>` 或卡片文字裡的 `Added:`（經典版面才有）。
 
+use std::collections::HashSet;
 use std::sync::LazyLock;
 
 use fancy_regex::Regex;
 use html_escape::decode_html_entities;
 use javdl_core::identity::{Site, canonical_code};
 use javdl_http::HttpClient;
-use scraper::{Html, Selector};
+use scraper::{ElementRef, Html, Selector};
 use url::Url;
 
 use crate::packer::unpack_js_eval;
-use crate::{PlaybackSource, SiteAdapter, SiteError, SiteFuture, VideoPage};
+use crate::{ListingItem, PlaybackSource, SiteAdapter, SiteError, SiteFuture, VideoPage};
 
 pub struct Porn91;
 
@@ -439,6 +451,205 @@ fn ensure_referer(headers: &mut Vec<(String, String)>, referer: &Url) {
     headers.push(("Referer".to_owned(), referer.to_string()));
 }
 
+// ── 列表頁 ─────────────────────────────────────────────────────
+
+/// 列表頁判斷時視為「不是頁面」的靜態資源副檔名。
+const ASSET_EXTENSIONS: &[&str] = &[
+    ".css", ".js", ".json", ".xml", ".txt", ".ico", ".png", ".jpg", ".jpeg", ".gif", ".webp",
+    ".avif", ".svg", ".woff", ".woff2", ".ttf", ".mp4", ".m3u8",
+];
+
+/// 站內列表頁：首頁與各種查詢頁（`/?page=2`、`/?sort=hits`、`/?q=…`、`/zh-hans`、
+/// `/pages/…`、`/website/list?type=…`）。
+///
+/// 影片頁（`/<數字>.html` 與舊式 `/view_video.php?viewkey=…`）、靜態資源與
+/// 非 `www.91porn.best` 的網址都不算。query／fragment 不影響頁面身分。
+fn listing_url(url: &Url) -> bool {
+    if url.scheme() != "https"
+        || !HOSTS.contains(&url.host_str().unwrap_or(""))
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+    {
+        return false;
+    }
+    let path = url.path().to_ascii_lowercase();
+    if video_id(url).is_some() || path.contains("view_video") {
+        return false;
+    }
+    !ASSET_EXTENSIONS
+        .iter()
+        .any(|&extension| path.ends_with(extension))
+}
+
+static VIDEOS: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("div#videos").expect("固定 selector"));
+/// 91porn.best 的卡片（`div#videos div.card`）＋ 91porn.com 經典版面備援。
+static CARD: LazyLock<Selector> = LazyLock::new(|| {
+    Selector::parse("div#videos div.card, div.videos-text-align").expect("固定 selector")
+});
+static CARD_LINK: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("a[href]").expect("固定 selector"));
+static CARD_TITLE: LazyLock<Selector> = LazyLock::new(|| {
+    Selector::parse("div.lines a, span.video-title, div.video-title").expect("固定 selector")
+});
+static CARD_IMAGE: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("img").expect("固定 selector"));
+static CARD_DURATION: LazyLock<Selector> = LazyLock::new(|| {
+    Selector::parse("div.imagelabel-bottom-left span.badge, span.duration").expect("固定 selector")
+});
+static CARD_TIME: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("time").expect("固定 selector"));
+
+/// 經典版面的 `Added:` 日期（`<span class="info">Added:</span> 2 d <br>`）。
+static ADDED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)Added:\s*(.+?)\s*(?:From:|Views:|Favorites:|Comments:|Point:|$)")
+        .expect("固定 regex")
+});
+
+fn collapse_whitespace(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn element_text(element: ElementRef<'_>) -> String {
+    collapse_whitespace(&element.text().collect::<String>())
+}
+
+/// lazy load 的佔位圖（`/imgdef/noimage.webp` 等）不是封面。
+fn is_placeholder_image(raw: &str) -> bool {
+    let lower = raw.to_ascii_lowercase();
+    lower.contains("noimage") || lower.contains("placeholder")
+}
+
+/// 封面：`data-src` 優先，其次 `src`；佔位圖與非 http(s) 網址回 `None`。
+fn cover_url(base: &Url, image: ElementRef<'_>) -> Option<Url> {
+    let value = image.value();
+    let raw = value
+        .attr("data-src")
+        .map(str::trim)
+        .filter(|text| !text.is_empty() && !is_placeholder_image(text))
+        .or_else(|| {
+            value
+                .attr("src")
+                .map(str::trim)
+                .filter(|text| !text.is_empty() && !is_placeholder_image(text))
+        })?;
+    let mut cover = base.join(raw).ok()?;
+    if !matches!(cover.scheme(), "http" | "https") {
+        return None;
+    }
+    // 站方的 lazy 圖常帶空的 `?`（`...avif?`）；清掉讓網址乾淨。
+    if cover.query() == Some("") {
+        cover.set_query(None);
+    }
+    Some(cover)
+}
+
+/// 日期：`<time datetime>` 優先，其次卡片文字裡的 `Added:`。
+fn added_date(card: ElementRef<'_>) -> Option<String> {
+    if let Some(time) = card.select(&CARD_TIME).next() {
+        if let Some(datetime) = time
+            .value()
+            .attr("datetime")
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+        {
+            return Some(datetime.to_owned());
+        }
+        let text = element_text(time);
+        if !text.is_empty() {
+            return Some(text);
+        }
+    }
+    let text = element_text(card);
+    let captures = ADDED.captures(&text).ok()??;
+    let value = captures.get(1)?.as_str().trim();
+    (!value.is_empty()).then_some(value.to_owned())
+}
+
+/// 解析單張卡片；沒有可用影片連結的卡片回 `None`。
+fn parse_card(card: ElementRef<'_>, base: &Url) -> Option<ListingItem> {
+    let mut link = None;
+    for candidate in card.select(&CARD_LINK) {
+        let Some(href) = candidate.value().attr("href") else {
+            continue;
+        };
+        let Ok(resolved) = base.join(href.trim()) else {
+            continue;
+        };
+        if video_id(&resolved).is_some() {
+            link = Some((resolved, candidate));
+            break;
+        }
+    }
+    let (url, anchor) = link?;
+
+    let title = card
+        .select(&CARD_TITLE)
+        .next()
+        .map(element_text)
+        .filter(|text| !text.is_empty())
+        .or_else(|| {
+            card.select(&CARD_IMAGE)
+                .next()
+                .and_then(|image| image.value().attr("alt"))
+                .map(collapse_whitespace)
+                .filter(|text| !text.is_empty())
+        })
+        .or_else(|| {
+            let text = element_text(anchor);
+            (!text.is_empty()).then_some(text)
+        })
+        .unwrap_or_default();
+    let cover = card
+        .select(&CARD_IMAGE)
+        .next()
+        .and_then(|image| cover_url(base, image));
+    let duration = card
+        .select(&CARD_DURATION)
+        .next()
+        .map(element_text)
+        .filter(|text| !text.is_empty());
+    Some(ListingItem {
+        url,
+        title,
+        cover,
+        duration,
+        date: added_date(card),
+    })
+}
+
+/// 收集卡片並依網址去重；有影片區塊但 0 筆是合法的空頁。
+fn listing_items(base: &Url, html: &str) -> Result<Vec<ListingItem>, SiteError> {
+    let document = Html::parse_document(html);
+    let cards: Vec<ElementRef<'_>> = document.select(&CARD).collect();
+    let mut seen = HashSet::new();
+    let mut items = Vec::new();
+    for card in &cards {
+        let Some(item) = parse_card(*card, base) else {
+            continue;
+        };
+        if seen.insert(item.url.clone()) {
+            items.push(item);
+        }
+    }
+    if !items.is_empty() {
+        return Ok(items);
+    }
+    if !cards.is_empty() {
+        return Err(SiteError::Parse(
+            "91Porn 列表卡片缺少可用的影片連結".to_owned(),
+        ));
+    }
+    // 站方確實給了影片區塊，只是沒有影片（例如搜尋 0 筆）。
+    if document.select(&VIDEOS).next().is_some() {
+        return Ok(Vec::new());
+    }
+    Err(SiteError::Parse(
+        "91Porn 頁面沒有可辨識的影片列表（改版或被阻擋？）".to_owned(),
+    ))
+}
+
 // ── Adapter ───────────────────────────────────────────────────
 
 impl SiteAdapter for Porn91 {
@@ -448,6 +659,17 @@ impl SiteAdapter for Porn91 {
 
     fn matches(&self, url: &Url) -> bool {
         video_id(url).is_some()
+    }
+
+    fn matches_listing(&self, url: &Url) -> bool {
+        listing_url(url)
+    }
+
+    fn parse_listing(&self, url: &Url, html: &str) -> Result<Vec<ListingItem>, SiteError> {
+        if !listing_url(url) {
+            return Err(SiteError::UnsupportedUrl);
+        }
+        listing_items(url, html)
     }
 
     fn parse_video_page(&self, url: &Url, html: &str) -> Result<VideoPage, SiteError> {
@@ -780,5 +1002,192 @@ mod tests {
             matches!(&error, SiteError::Parse(message) if message.contains("不執行遠端 JavaScript")),
             "得到 {error:?}"
         );
+    }
+
+    // ── 列表頁 ────────────────────────────────────────────────
+
+    fn home_url() -> Url {
+        url("https://www.91porn.best/")
+    }
+
+    /// 2025 Wayback 快照的實際結構：`div#videos div.card`、`/<id>.html`、
+    /// `div.lines a` 標題、`img` 封面、`badge-info` 片長。
+    const HOME_LISTING: &str = r#"<html><body>
+<div class='row pl-2 pr-2 mb-3' id='videos'>
+  <div class='col-lg-3 col-md-3 col-sm-4 col-12 item p-0 pr-1'>
+    <div class="card">
+      <div class="embed-responsive embed-responsive-16by9 position-relative">
+        <a class="visited" href="/48128037.html"><img class="card-img-top lazyimage" src="https://img.pornbest.co/images/node/4812/48128037.avif?" alt="" loading="lazy"></a>
+        <div class='imagelabel imagelabel-bottom-left'><span class="badge badge-info">03:34</span></div>
+        <div class='imagelabel imagelabel-bottom-right'><span class="badge badge-success"><i class="fa fa-eye"></i> 28.0K</span></div>
+      </div>
+      <div class="card-body p-2">
+        <div class="lines lines3"><a class="visited" href="/48128037.html">第一個標題</a></div>
+      </div>
+    </div>
+  </div>
+  <div class='col-lg-3 item p-0 pr-1'>
+    <div class="card">
+      <div class="embed-responsive">
+        <a class="visited" href="/48128035.html"><img class="lazyimage" src="/imgdef/noimage.webp" data-src="http://www.91porn.best/videos0/4812/48128035/t.jpg?1"></a>
+      </div>
+      <div class="card-body p-2">
+        <div class="lines lines3"><a class="visited" href="/48128035.html">  第二個
+          標題 </a></div>
+      </div>
+    </div>
+  </div>
+</div>
+</body></html>"#;
+
+    #[test]
+    fn matches_only_listing_urls() {
+        for accepted in [
+            "https://www.91porn.best/",
+            "https://www.91porn.best/?page=2",
+            "https://www.91porn.best/?sort=hits",
+            "https://www.91porn.best/?q=test",
+            "https://www.91porn.best/index.php",
+            "https://www.91porn.best/zh-hans",
+            "https://www.91porn.best/website/list?type=liked",
+        ] {
+            assert!(Porn91.matches_listing(&url(accepted)), "應接受 {accepted}");
+        }
+        for rejected in [
+            // 影片頁：本 adapter 的 /<數字>.html 與舊式 view_video.php。
+            "https://www.91porn.best/48128037.html",
+            "https://www.91porn.best/view_video.php?viewkey=abc",
+            // 靜態資源、非站內、非 https。
+            "https://www.91porn.best/imgdef/noimage.webp",
+            "https://www.91porn.best/site.css",
+            "https://91porn.best/",
+            "http://www.91porn.best/",
+            "https://example.com/",
+        ] {
+            assert!(!Porn91.matches_listing(&url(rejected)), "應拒絕 {rejected}");
+        }
+        // 非列表網址進來解析會被明確拒絕。
+        assert_eq!(
+            Porn91.parse_listing(&video_url(), HOME_LISTING),
+            Err(SiteError::UnsupportedUrl)
+        );
+    }
+
+    #[test]
+    fn parses_home_listing() {
+        let items = Porn91
+            .parse_listing(&home_url(), HOME_LISTING)
+            .expect("應解析成功");
+        assert_eq!(items.len(), 2);
+
+        assert_eq!(
+            items[0].url.as_str(),
+            "https://www.91porn.best/48128037.html"
+        );
+        assert_eq!(items[0].title, "第一個標題");
+        // 空的 `?` 會被清掉。
+        assert_eq!(
+            items[0].cover.as_ref().map(Url::as_str),
+            Some("https://img.pornbest.co/images/node/4812/48128037.avif")
+        );
+        assert_eq!(items[0].duration.as_deref(), Some("03:34"));
+        assert_eq!(items[0].date, None);
+
+        assert_eq!(
+            items[1].url.as_str(),
+            "https://www.91porn.best/48128035.html"
+        );
+        // 標題的多餘空白會被收斂。
+        assert_eq!(items[1].title, "第二個 標題");
+        // lazy load：佔位 src 被跳過，改用 data-src。
+        assert_eq!(
+            items[1].cover.as_ref().map(Url::as_str),
+            Some("http://www.91porn.best/videos0/4812/48128035/t.jpg?1")
+        );
+        assert_eq!(items[1].duration, None);
+    }
+
+    #[test]
+    fn parses_classic_listing_with_date() {
+        // 91porn.com 經典版面：well/videos-text-align、span.duration、
+        // span.info 的 Added: 日期。
+        let html = r#"<html><body>
+<div class="well well-sm videos-text-align">
+  <a href="/123456.html">
+    <div class="thumb-overlay">
+      <img class="img-responsive" src="/thumb/123456.jpg"/>
+      <span class="duration">00:04:53</span>
+    </div>
+    <span class="video-title title-truncate m-t-5">經典標題</span>
+  </a>
+  <span class="info">Added:</span> 2 d <br />
+  <span class="info">Views:</span> 104130
+</div>
+</body></html>"#;
+        let items = Porn91.parse_listing(&home_url(), html).expect("應解析成功");
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].url.as_str(), "https://www.91porn.best/123456.html");
+        assert_eq!(items[0].title, "經典標題");
+        assert_eq!(
+            items[0].cover.as_ref().map(Url::as_str),
+            Some("https://www.91porn.best/thumb/123456.jpg")
+        );
+        assert_eq!(items[0].duration.as_deref(), Some("00:04:53"));
+        assert_eq!(items[0].date.as_deref(), Some("2 d"));
+    }
+
+    #[test]
+    fn keeps_cards_with_missing_fields_and_skips_cards_without_links() {
+        let html = r#"<div id="videos">
+  <div class="card"><div class="card-body">
+    <div class="lines"><a href="/111.html"></a></div>
+  </div></div>
+  <div class="card"><div class="card-body">沒有影片連結的卡片</div></div>
+</div>"#;
+        let items = Porn91.parse_listing(&home_url(), html).expect("應解析成功");
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].url.as_str(), "https://www.91porn.best/111.html");
+        // 缺欄位時保留卡片，欄位為空／None。
+        assert_eq!(items[0].title, "");
+        assert_eq!(items[0].cover, None);
+        assert_eq!(items[0].duration, None);
+        assert_eq!(items[0].date, None);
+    }
+
+    #[test]
+    fn deduplicates_listing_cards() {
+        let html = r#"<div id="videos">
+  <div class="card"><a href="/222.html">第一張</a></div>
+  <div class="card"><a href="/222.html?from=list">重複</a></div>
+  <div class="card"><a href="/222.html">又是同一張</a></div>
+</div>"#;
+        let items = Porn91.parse_listing(&home_url(), html).expect("應解析成功");
+        // `?from=list` 不通過 video_id，只有兩張 /222.html 被去重成一筆。
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].url.as_str(), "https://www.91porn.best/222.html");
+        assert_eq!(items[0].title, "第一張");
+    }
+
+    #[test]
+    fn empty_video_container_is_an_empty_listing() {
+        let items = Porn91
+            .parse_listing(&home_url(), r#"<div id="videos"></div>"#)
+            .expect("空列表頁");
+        assert!(items.is_empty());
+
+        // 沒有影片區塊、也沒有卡片 = 改版或被阻擋。
+        let error = Porn91
+            .parse_listing(&home_url(), "<p>hello</p>")
+            .unwrap_err();
+        assert!(matches!(error, SiteError::Parse(_)), "得到 {error:?}");
+
+        // 有卡片但全部沒有可用連結，也要明確報錯而不是假裝 0 筆。
+        let error = Porn91
+            .parse_listing(
+                &home_url(),
+                r#"<div id="videos"><div class="card"><a href="/not-a-video">x</a></div></div>"#,
+            )
+            .unwrap_err();
+        assert!(matches!(error, SiteError::Parse(_)), "得到 {error:?}");
     }
 }
