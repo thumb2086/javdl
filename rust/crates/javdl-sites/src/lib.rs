@@ -5,6 +5,7 @@
 //! - `upstream/FetchJAV_Public/M3U8Sites/`
 
 pub mod catalog;
+pub mod hanime1_tags;
 pub mod jabletv;
 pub mod missav;
 pub mod packer;

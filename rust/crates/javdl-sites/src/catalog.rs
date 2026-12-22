@@ -162,7 +162,7 @@ pub struct SidebarGroup {
     pub tags: Vec<SidebarTag>,
 }
 
-/// 左側標籤群組（目前只有 JableTV 有）。
+/// 左側標籤群組（JableTV 的分類標籤、Hanime1 的篩選標籤）。
 pub fn sidebar(site: Site) -> Vec<SidebarGroup> {
     match site {
         Site::JableTv => super::sidebar_data::JABLE_SIDEBAR_TAGS
@@ -178,6 +178,26 @@ pub fn sidebar(site: Site) -> Vec<SidebarGroup> {
                     .collect(),
             })
             .collect(),
+        Site::Hanime1 => {
+            let root = Url::parse("https://hanime1.me/search").expect("固定的搜尋網址");
+            super::hanime1_tags::HANIME1_TAG_GROUPS
+                .iter()
+                .map(|(group, tags)| SidebarGroup {
+                    title: (*group).to_owned(),
+                    tags: tags
+                        .iter()
+                        .map(|tag| {
+                            let mut url = root.clone();
+                            url.query_pairs_mut().append_pair("tags[]", tag);
+                            SidebarTag {
+                                label: (*tag).to_owned(),
+                                url: url.to_string(),
+                            }
+                        })
+                        .collect(),
+                })
+                .collect()
+        }
         _ => Vec::new(),
     }
 }
@@ -205,6 +225,21 @@ mod tests {
                 assert!(section.url.starts_with("http"), "{} 不是網址", section.url);
             }
         }
+    }
+
+    #[test]
+    fn hanime1_sidebar_uses_tag_filters() {
+        let groups = sidebar(Site::Hanime1);
+        assert_eq!(groups.len(), 9);
+        assert_eq!(groups[0].title, "內容特徵");
+        let total: usize = groups.iter().map(|group| group.tags.len()).sum();
+        assert_eq!(total, 240);
+        let first = &groups[0].tags[0];
+        assert!(
+            first
+                .url
+                .starts_with("https://hanime1.me/search?tags%5B%5D=")
+        );
     }
 
     #[test]
