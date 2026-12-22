@@ -166,6 +166,8 @@ pub struct SegmentDownloader {
     options: DownloadOptions,
     /// 跨工作共用的分段並發上限。
     global: Option<Arc<Semaphore>>,
+    /// 跨工作共用的速率限制。
+    shared_limiter: Option<Arc<RateLimiter>>,
 }
 
 impl SegmentDownloader {
@@ -174,12 +176,19 @@ impl SegmentDownloader {
             store,
             options,
             global: None,
+            shared_limiter: None,
         }
     }
 
     /// 加上跨工作共用的分段並發上限（對照原版 `_segment_request_gate`）。
     pub fn with_global_limit(mut self, semaphore: Arc<Semaphore>) -> Self {
         self.global = Some(semaphore);
+        self
+    }
+
+    /// 加上跨工作共用的速率限制（所有工作共用同一個上限）。
+    pub fn with_global_limiter(mut self, limiter: Arc<RateLimiter>) -> Self {
+        self.shared_limiter = Some(limiter);
         self
     }
 
@@ -211,7 +220,10 @@ impl SegmentDownloader {
         let mut failures: HashMap<usize, String> = HashMap::new();
         let rounds = self.options.retry.rounds.max(1);
         let workers = self.options.workers.max(1);
-        let limiter = Arc::new(RateLimiter::new(self.options.speed_limit_bps));
+        let limiter = self
+            .shared_limiter
+            .clone()
+            .unwrap_or_else(|| Arc::new(RateLimiter::new(self.options.speed_limit_bps)));
 
         for round in 1..=rounds {
             if pending.is_empty() || cancel.load(Ordering::Relaxed) {

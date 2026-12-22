@@ -274,6 +274,8 @@ impl HttpClient {
 
     /// 通用請求：method、headers、optional body。    ///
     /// 對照原版：POST 用於播放器 API（例如黃果的 `/api/videos/{id}/episodes/{ep}/playback`）。
+    ///
+    /// GET 是幂等的，連線層錯誤會重試 2 次（對照原版 requests adapter 的 max_retries）。
     pub async fn request(
         &self,
         method: &str,
@@ -283,15 +285,26 @@ impl HttpClient {
     ) -> Result<Downloaded, HttpError> {
         let method =
             wreq::Method::from_bytes(method.as_bytes()).map_err(|_| HttpError::InvalidMethod)?;
-        let mut request = self.client.request(method, url.as_str());
-        for (name, value) in headers {
-            request = request.header(name.as_str(), value.as_str());
-        }
-        request = self.apply_override(request, url);
-        if let Some(body) = body {
-            request = request.body(body.to_vec());
-        }
-        let response = request.send().await?;
+        let retrying = method == wreq::Method::GET;
+        let mut attempt = 0;
+        let response = loop {
+            attempt += 1;
+            let mut request = self.client.request(method.clone(), url.as_str());
+            for (name, value) in headers {
+                request = request.header(name.as_str(), value.as_str());
+            }
+            request = self.apply_override(request, url);
+            if let Some(body) = body {
+                request = request.body(body.to_vec());
+            }
+            match request.send().await {
+                Ok(response) => break response,
+                Err(error) if retrying && attempt < 3 && error.is_connect() => {
+                    tokio::time::sleep(std::time::Duration::from_millis(300 * attempt)).await;
+                }
+                Err(error) => return Err(error.into()),
+            }
+        };
         let status = response.status();
         if !status.is_success() {
             return Err(HttpError::Status(status.as_u16()));

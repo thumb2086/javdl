@@ -8,7 +8,7 @@ use anyhow::{Context, Result, anyhow};
 use javdl_download::engine::{
     DownloadOptions, FetchFailure, Progress, SegmentDownloader, SegmentTransport,
 };
-use javdl_download::media::{locate_ffmpeg, remux_to_mp4};
+use javdl_download::media::{locate_ffmpeg, remux_to_mp4_cancellable};
 use javdl_download::store::SegmentStore;
 use javdl_hls::{Playlist, ResolutionPreference, parse, plan_segments, select_variant};
 use javdl_http::HttpClient;
@@ -33,6 +33,8 @@ pub struct DownloadContext {
     pub global_segments: Option<std::sync::Arc<tokio::sync::Semaphore>>,
     /// 速度上限（bytes/秒）；0 表示不限。
     pub speed_limit_bps: u64,
+    /// 跨工作共用的速率限制（有值時以它為準，所有工作共用同一個上限）。
+    pub rate_limiter: Option<std::sync::Arc<javdl_download::engine::RateLimiter>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,6 +147,10 @@ where
         Some(semaphore) => downloader.with_global_limit(semaphore.clone()),
         None => downloader,
     };
+    let downloader = match &context.rate_limiter {
+        Some(limiter) => downloader.with_global_limiter(limiter.clone()),
+        None => downloader,
+    };
     let report = downloader
         .run(&transport, &plan, cancel, on_progress)
         .await?;
@@ -165,20 +171,22 @@ where
 
     let merged = store.directory().join("merged.ts");
     store
-        .merge(total, &merged)
+        .merge_with_cancel(total, &merged, cancel)
         .with_context(|| format!("合併失敗: {}", merged.display()))?;
 
     let published = match locate_ffmpeg() {
-        Some(ffmpeg) => match remux_to_mp4(&ffmpeg, &merged, &mp4_destination) {
-            Ok(true) => {
-                let _ = std::fs::remove_file(&merged);
-                mp4_destination
+        Some(ffmpeg) => {
+            match remux_to_mp4_cancellable(&ffmpeg, &merged, &mp4_destination, cancel) {
+                Ok(true) => {
+                    let _ = std::fs::remove_file(&merged);
+                    mp4_destination
+                }
+                Ok(false) | Err(_) => {
+                    std::fs::rename(&merged, &destination)?;
+                    destination
+                }
             }
-            Ok(false) | Err(_) => {
-                std::fs::rename(&merged, &destination)?;
-                destination
-            }
-        },
+        }
         None => {
             std::fs::rename(&merged, &destination)?;
             destination
@@ -221,32 +229,45 @@ async fn download_direct_mp4(
         .await
         .with_context(|| format!("探測 MP4 失敗: {url}"))?;
     let supports_range = probe.is_partial;
-    let existing = if supports_range {
-        std::fs::metadata(&part).map(|meta| meta.len()).unwrap_or(0)
-    } else {
-        0
-    };
 
-    let file = if existing > 0 {
-        OpenOptions::new().append(true).open(&part)?
-    } else {
-        File::create(&part)?
-    };
-    let range_start = supports_range
-        .then_some(existing)
-        .filter(|start| *start > 0);
-    let info = match client
-        .download_to_writer(url, headers, range_start, cancel, file)
-        .await
-    {
-        Ok(info) => info,
-        Err(javdl_http::HttpError::RangeIgnored) => {
-            let file = File::create(&part)?;
-            client
-                .download_to_writer(url, headers, None, cancel, file)
-                .await?
+    // 最多嘗試 3 次；每次從 `.part` 現有大小續傳。
+    let mut attempt = 0;
+    let info = loop {
+        attempt += 1;
+        let existing = if supports_range {
+            std::fs::metadata(&part).map(|meta| meta.len()).unwrap_or(0)
+        } else {
+            0
+        };
+        let file = if existing > 0 {
+            OpenOptions::new().append(true).open(&part)?
+        } else {
+            File::create(&part)?
+        };
+        let range_start = supports_range
+            .then_some(existing)
+            .filter(|start| *start > 0);
+        match client
+            .download_to_writer(url, headers, range_start, cancel, file)
+            .await
+        {
+            Ok(info) => break info,
+            Err(javdl_http::HttpError::RangeIgnored) => {
+                let file = File::create(&part)?;
+                match client
+                    .download_to_writer(url, headers, None, cancel, file)
+                    .await
+                {
+                    Ok(info) => break info,
+                    Err(error) => return Err(error.into()),
+                }
+            }
+            Err(error) if attempt < 3 && !cancel.load(std::sync::atomic::Ordering::Relaxed) => {
+                let _ = error;
+                continue;
+            }
+            Err(error) => return Err(error.into()),
         }
-        Err(error) => return Err(error.into()),
     };
 
     let size = std::fs::metadata(&part)?.len();
@@ -272,6 +293,8 @@ async fn download_direct_mp4(
 pub struct ResolvedSource {
     pub source: PlaybackSource,
     pub title: String,
+    /// 影片封面（若站點有提供）。
+    pub cover: Option<Url>,
     /// 站點規定的分段 worker 上限。
     pub worker_cap: Option<usize>,
 }
@@ -304,6 +327,7 @@ pub async fn resolve_source(client: &HttpClient, url: &Url) -> Result<ResolvedSo
             Ok(ResolvedSource {
                 source,
                 title,
+                cover: parsed.cover.clone(),
                 worker_cap: adapter.segment_worker_cap(),
             })
         }
@@ -313,6 +337,7 @@ pub async fn resolve_source(client: &HttpClient, url: &Url) -> Result<ResolvedSo
                 headers: Vec::new(),
             },
             title: default_name(url),
+            cover: None,
             worker_cap: None,
         }),
     }
@@ -332,6 +357,7 @@ where
     let ResolvedSource {
         source,
         title,
+        cover,
         worker_cap,
     } = resolve_source(client, &request.url).await?;
     let workers = request.workers.min(worker_cap.unwrap_or(usize::MAX)).max(1);
@@ -345,7 +371,15 @@ where
     std::fs::create_dir_all(&request.output)
         .with_context(|| format!("建立輸出資料夾失敗: {}", request.output.display()))?;
 
-    match source {
+    // 封面與影片用同一組站點 header（hotlink 保護）。
+    let thumb_headers = match &source {
+        PlaybackSource::Hls { headers, .. } | PlaybackSource::DirectMp4 { headers, .. } => {
+            headers.clone()
+        }
+        PlaybackSource::Embed { .. } => Vec::new(),
+    };
+
+    let outcome = match source {
         PlaybackSource::Hls { url, headers } => {
             download_hls(
                 client,
@@ -365,6 +399,35 @@ where
             download_direct_mp4(client, &url, &headers, &request.output, &name, cancel).await
         }
         PlaybackSource::Embed { server, .. } => Err(anyhow!("播放器入口尚未解析: {server}")),
+    };
+
+    // 成功後順便存封面（對照原版 download_image → {target}.jpg）。
+    if let Ok(done) = &outcome
+        && let Some(cover) = cover
+    {
+        save_thumbnail(client, &cover, &thumb_headers, &done.path).await;
+    }
+    outcome
+}
+
+/// 把封面存成與影片同名的 `.jpg`；失敗不影響下載結果。
+async fn save_thumbnail(
+    client: &HttpClient,
+    cover: &Url,
+    headers: &[(String, String)],
+    video: &Path,
+) {
+    let path = video.with_extension("jpg");
+    if path.exists() {
+        return;
+    }
+    match client.get_bytes_with_headers(cover, None, headers).await {
+        Ok(image) if !image.bytes.is_empty() => {
+            if let Err(error) = std::fs::write(&path, &image.bytes) {
+                eprintln!("儲存封面失敗: {error}");
+            }
+        }
+        _ => {}
     }
 }
 

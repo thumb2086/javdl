@@ -9,6 +9,7 @@
 use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use javdl_hls::is_valid_ts_segment;
 
@@ -92,6 +93,17 @@ impl SegmentStore {
     ///
     /// 對照 `_mergeMp4Chunks` 的前半段；ffmpeg 重新封裝是另一個步驟。
     pub fn merge(&self, count: usize, destination: &Path) -> io::Result<()> {
+        let never = AtomicBool::new(false);
+        self.merge_with_cancel(count, destination, &never)
+    }
+
+    /// 與 [`SegmentStore::merge`] 相同，但會檢查取消旗標並中止合併。
+    pub fn merge_with_cancel(
+        &self,
+        count: usize,
+        destination: &Path,
+        cancel: &AtomicBool,
+    ) -> io::Result<()> {
         let part = destination.with_extension(format!(
             "{}part",
             destination
@@ -102,9 +114,15 @@ impl SegmentStore {
         if let Some(parent) = part.parent() {
             fs::create_dir_all(parent)?;
         }
+        let interrupted = || io::Error::new(io::ErrorKind::Interrupted, "已取消合併");
         {
             let mut output = BufWriter::new(File::create(&part)?);
             for index in 0..count {
+                if cancel.load(Ordering::Relaxed) {
+                    drop(output);
+                    let _ = fs::remove_file(&part);
+                    return Err(interrupted());
+                }
                 let path = self.segment_path(index);
                 let mut input = BufReader::new(File::open(&path)?);
                 let mut block = vec![0_u8; 1024 * 1024];
@@ -117,6 +135,11 @@ impl SegmentStore {
                 }
                 output.write_all(&block[..read])?;
                 loop {
+                    if cancel.load(Ordering::Relaxed) {
+                        drop(output);
+                        let _ = fs::remove_file(&part);
+                        return Err(interrupted());
+                    }
                     let read = input.read(&mut block)?;
                     if read == 0 {
                         break;

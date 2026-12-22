@@ -87,6 +87,8 @@ struct Inner {
     requests: Mutex<HashMap<String, DownloadRequest>>,
     /// 佇列持久化檔案；`None` 表示不持久化（測試或一次性執行）。
     queue_path: Mutex<Option<PathBuf>>,
+    /// 跨工作共用的速率限制。
+    rate_limiter: Arc<javdl_download::engine::RateLimiter>,
     next_id: AtomicU64,
 }
 
@@ -128,6 +130,9 @@ impl JobManager {
                 cancels: Mutex::new(HashMap::new()),
                 requests: Mutex::new(HashMap::new()),
                 queue_path: Mutex::new(None),
+                rate_limiter: Arc::new(javdl_download::engine::RateLimiter::new(
+                    limits.speed_limit_bps,
+                )),
                 next_id: AtomicU64::new(1),
             }),
         }
@@ -209,6 +214,7 @@ impl JobManager {
                 &crate::download::DownloadContext {
                     global_segments: Some(inner.segment_permits.clone()),
                     speed_limit_bps: inner.limits.speed_limit_bps,
+                    rate_limiter: Some(inner.rate_limiter.clone()),
                 },
                 on_progress,
             )

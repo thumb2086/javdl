@@ -8,6 +8,7 @@ description = "共用 HTTP client 與 TLS 指紋模擬"
 
 [dependencies]
 futures-util = "0.3"
+tokio = { version = "1", features = ["time"] }
 url = "2"
 wreq = { version = "0.16.5", features = ["cookies", "socks", "stream", "gzip", "brotli", "zstd", "deflate"] }
 wreq-util = "0.2"

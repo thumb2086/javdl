@@ -6,6 +6,8 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 /// 找 ffmpeg：先看執行檔旁，再看 PATH。
 pub fn locate_ffmpeg() -> Option<PathBuf> {
@@ -33,6 +35,41 @@ pub fn locate_ffmpeg() -> Option<PathBuf> {
 ///
 /// 回傳 `Ok(true)` 代表 ffmpeg 成功且輸出非空；呼叫端失敗時應保留原始合併檔。
 pub fn remux_to_mp4(ffmpeg: &Path, input: &Path, output: &Path) -> io::Result<bool> {
+    let never = AtomicBool::new(false);
+    remux_to_mp4_cancellable(ffmpeg, input, output, &never)
+}
+
+/// 與 [`remux_to_mp4`] 相同，但取消時會終止 ffmpeg 並刪除半成品。
+pub fn remux_to_mp4_cancellable(
+    ffmpeg: &Path,
+    input: &Path,
+    output: &Path,
+    cancel: &AtomicBool,
+) -> io::Result<bool> {
+    let mut command = remux_command(ffmpeg, input, output);
+    let mut child = command.spawn()?;
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = std::fs::remove_file(output);
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "已取消轉檔"));
+        }
+        match child.try_wait()? {
+            Some(status) => {
+                return Ok(status.success()
+                    && output
+                        .metadata()
+                        .map(|metadata| metadata.len() > 0)
+                        .unwrap_or(false));
+            }
+            None => std::thread::sleep(Duration::from_millis(100)),
+        }
+    }
+}
+
+/// 建立 remux 的 ffmpeg 指令。
+fn remux_command(ffmpeg: &Path, input: &Path, output: &Path) -> Command {
     let mut command = Command::new(ffmpeg);
     command
         .args([
@@ -60,12 +97,7 @@ pub fn remux_to_mp4(ffmpeg: &Path, input: &Path, output: &Path) -> io::Result<bo
         // CREATE_NO_WINDOW：不要跳出主控台視窗。
         command.creation_flags(0x0800_0000);
     }
-    let status = command.status()?;
-    Ok(status.success()
-        && output
-            .metadata()
-            .map(|metadata| metadata.len() > 0)
-            .unwrap_or(false))
+    command
 }
 
 #[cfg(test)]
