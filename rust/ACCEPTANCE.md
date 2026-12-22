@@ -76,8 +76,8 @@
 
 - [x] npm 套件 `@thumb2087/javdl@0.1.0` 已發佈，`npx` 實測通過。
 - [x] 自動更新程式碼與簽章金鑰（公鑰在 `tauri.conf.json`，私鑰在 `~/.thumb-secrets`）。
-- [ ] 自動更新端到端（需要公開的 GitHub repo 與 `TAURI_SIGNING_PRIVATE_KEY` secret）。
-- [x] Release CI（tag `v*` → `tauri-action` → draft Release＋`latest.json`）。
+- [x] 自動更新端到端（2026-12-22 實測：已安裝 0.1.0 → 檢查更新 → 安裝 0.1.1 → 重新啟動；螢幕鎖定下完成，沒有 UAC）。
+- [x] Release CI（tag `v*` → `tauri-action` → Release＋`latest.json`）。
 - [ ] Docker 映像實際建置（Dockerfile 已有）。
 
 ## I. 效能

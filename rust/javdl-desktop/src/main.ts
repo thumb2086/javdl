@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { getVersion } from "@tauri-apps/api/app";
 import type Hls from "hls.js";
 
 import { applyLanguage, currentLang, setLanguage, t } from "./i18n";
@@ -1213,4 +1214,10 @@ previewPlayer.addEventListener("error", () => {
     formMessage.textContent =
       "這個格式 WebView 無法播放，請改用「用播放器開啟」（VLC 等）";
   }
+});
+
+// 版本徽章顯示實際 App 版本（不要寫死）。
+const appVersion = document.querySelector<HTMLElement>("#app-version")!;
+void getVersion().then((version) => {
+  appVersion.textContent = `v${version}`;
 });
