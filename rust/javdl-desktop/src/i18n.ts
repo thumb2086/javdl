@@ -16,6 +16,8 @@ const EN: Record<string, string> = {
   "搜尋": "Search",
   "搜尋關鍵字（女優、番號；可留空）": "Search keyword (actress, code; optional)",
   "找到 0 部影片": "0 videos found",
+  "上一頁": "Previous",
+  "下一頁": "Next",
   "無封面": "No cover",
   // 下載
   "新增下載": "New download",

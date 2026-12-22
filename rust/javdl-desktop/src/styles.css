@@ -363,6 +363,13 @@ button:disabled {
   align-items: flex-start;
 }
 
+.pager {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 16px;
+}
+
 .browse-layout .cards {
   flex: 1;
   min-width: 0;

@@ -2,7 +2,7 @@
 
 use anyhow::{Result, anyhow};
 use javdl_http::HttpClient;
-use javdl_sites::{ListingItem, adapter_for_listing, default_adapters};
+use javdl_sites::{ListingItem, adapter_for_listing, default_adapters, listing_page_url};
 use url::Url;
 
 /// 一次列表頁的結果。
@@ -11,6 +11,14 @@ pub struct BrowseResult {
     pub items: Vec<ListingItem>,
     /// 抓頁面與圖片時建議帶的 header（例如 Referer）。
     pub headers: Vec<(String, String)>,
+}
+
+/// 抓取列表頁的第 `page` 頁（第 1 頁即原網址）。
+///
+/// 分頁網址由站點 adapter 決定（例如 JableTV 用 `from=`、SupJav 用 `/page/N`）。
+pub async fn browse_at(client: &HttpClient, url: &Url, page: u32) -> Result<BrowseResult> {
+    let url = listing_page_url(url, page);
+    browse(client, &url).await
 }
 
 /// 抓取並解析一個列表頁。

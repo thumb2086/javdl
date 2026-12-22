@@ -827,6 +827,31 @@ impl SiteAdapter for SupJav {
         listing_url(url)
     }
 
+    fn page_url(&self, base: &Url, page: u32) -> Url {
+        // 對照原版：搜尋結果用 `/page/N/?s=…`，其餘用 `?page=N` 或 `/page/N`。
+        if page <= 1 {
+            return base.clone();
+        }
+        let is_search = base
+            .query()
+            .unwrap_or("")
+            .split('&')
+            .any(|pair| pair.starts_with("s="));
+        if is_search {
+            let mut url = base.clone();
+            let path = url.path().trim_end_matches('/').to_owned();
+            url.set_path(&format!("{path}/page/{page}/"));
+            return url;
+        }
+        if base.query().is_some() {
+            return crate::set_query_param(base, "page", &page.to_string());
+        }
+        let mut url = base.clone();
+        let path = url.path().trim_end_matches('/').to_owned();
+        url.set_path(&format!("{path}/page/{page}"));
+        url
+    }
+
     fn parse_listing(&self, url: &Url, html: &str) -> Result<Vec<ListingItem>, SiteError> {
         listing_items(url, html)
     }

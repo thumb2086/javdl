@@ -81,6 +81,21 @@ impl SiteAdapter for JableTv {
             && !is_video_path(url.path())
     }
 
+    fn page_url(&self, base: &Url, page: u32) -> Url {
+        // 對照原版：搜尋頁用 `&from=N`，分類頁用 `/?from=N`。
+        if page <= 1 {
+            return base.clone();
+        }
+        if base.query().is_some() {
+            return crate::set_query_param(base, "from", &page.to_string());
+        }
+        let mut url = base.clone();
+        let path = url.path().trim_end_matches('/').to_owned();
+        url.set_path(&format!("{path}/"));
+        url.set_query(Some(&format!("from={page}")));
+        url
+    }
+
     fn parse_video_page(&self, url: &Url, html: &str) -> Result<VideoPage, SiteError> {
         // 精確擷取，不用貪婪的 `.+`：壓縮成單行的 HTML 會抓到最後一個分隔符。
         let title = capture(r#"og:title"\s+content="([^"]+)""#, html)?

@@ -229,9 +229,13 @@ fn list_history(state: State<'_, AppState>) -> Vec<javdl_service::history::Histo
 }
 
 #[tauri::command]
-async fn browse_page(state: State<'_, AppState>, url: String) -> Result<Vec<ListingView>, String> {
+async fn browse_page(
+    state: State<'_, AppState>,
+    url: String,
+    page: Option<u32>,
+) -> Result<Vec<ListingView>, String> {
     let parsed = Url::parse(&url).map_err(|error| format!("網址無效: {error}"))?;
-    let result = javdl_service::browse::browse(state.jobs.client(), &parsed)
+    let result = javdl_service::browse::browse_at(state.jobs.client(), &parsed, page.unwrap_or(1))
         .await
         .map_err(|error| format!("{error:#}"))?;
     // 封面圖常被 hotlink 保護：改走本機代理，並帶上列表頁的 Referer。

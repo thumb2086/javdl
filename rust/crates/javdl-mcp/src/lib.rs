@@ -66,6 +66,14 @@ pub struct UrlArgs {
     pub url: String,
 }
 
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct BrowseArgs {
+    /// 列表頁網址。
+    pub url: String,
+    /// 頁碼（從 1 開始；分頁網址由站點規則產生）。
+    pub page: Option<u32>,
+}
+
 // ── Server ─────────────────────────────────────────────────────
 
 #[derive(Clone)]
@@ -273,15 +281,17 @@ impl JavdlMcp {
         }
     }
 
-    #[tool(description = "列出站點列表頁的影片（標題與網址）")]
+    #[tool(description = "列出站點列表頁的影片（標題與網址；可用 page 翻頁）")]
     async fn browse_listing(
         &self,
-        Parameters(args): Parameters<UrlArgs>,
+        Parameters(args): Parameters<BrowseArgs>,
     ) -> Result<CallToolResult, McpError> {
         let Ok(url) = Url::parse(&args.url) else {
             return Ok(error_text(format!("網址無效: {}", args.url)));
         };
-        match javdl_service::browse::browse(self.jobs.client(), &url).await {
+        match javdl_service::browse::browse_at(self.jobs.client(), &url, args.page.unwrap_or(1))
+            .await
+        {
             Ok(result) => {
                 let lines: Vec<String> = result
                     .items

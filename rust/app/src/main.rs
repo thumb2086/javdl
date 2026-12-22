@@ -44,6 +44,9 @@ enum Command {
     Browse {
         /// 列表頁網址
         url: String,
+        /// 頁碼（從 1 開始）
+        #[arg(long, default_value_t = 1)]
+        page: u32,
     },
     /// 搜尋並下載線上字幕
     Subtitle {
@@ -102,7 +105,7 @@ async fn main() -> Result<()> {
             workers,
             quality,
         } => download_command(url, output, name, workers, quality).await,
-        Command::Browse { url } => browse_command(url).await,
+        Command::Browse { url, page } => browse_command(url, page).await,
         Command::Subtitle {
             query,
             output,
@@ -221,10 +224,10 @@ async fn serve_command(output: PathBuf, port: u16, token: Option<String>) -> Res
     Ok(())
 }
 
-async fn browse_command(raw_url: String) -> Result<()> {
+async fn browse_command(raw_url: String, page: u32) -> Result<()> {
     let url = Url::parse(&raw_url).with_context(|| format!("網址無效: {raw_url}"))?;
     let client = build_client()?;
-    let result = javdl_service::browse::browse(&client, &url).await?;
+    let result = javdl_service::browse::browse_at(&client, &url, page).await?;
     println!("共 {} 部影片", result.items.len());
     for item in result.items {
         println!("{}\t{}", item.title, item.url);

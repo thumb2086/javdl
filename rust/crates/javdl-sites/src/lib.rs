@@ -139,6 +139,13 @@ pub trait SiteAdapter: Send + Sync {
         None
     }
 
+    /// 列表頁第 `page` 頁的網址（對照原版各站點的 `page_url`）。
+    ///
+    /// 預設加上（或取代）`page` 查詢參數；站點規則不同時各自覆寫。
+    fn page_url(&self, base: &Url, page: u32) -> Url {
+        with_page_param(base, page)
+    }
+
     /// 把 `Embed` 入口解析成真正的播放來源。
     ///
     /// 預設只回傳已解析的 HLS／MP4，忽略 Embed。
@@ -197,9 +204,51 @@ pub fn adapter_for_listing<'a>(
         .map(|adapter| adapter.as_ref())
 }
 
+// ── 分頁 ──────────────────────────────────────────────────────
+
+/// 設定（或取代）一個查詢參數。
+pub fn set_query_param(base: &Url, key: &str, value: &str) -> Url {
+    let mut url = base.clone();
+    let pairs: Vec<(String, String)> = url
+        .query_pairs()
+        .filter(|(existing, _)| existing != key)
+        .map(|(existing, value)| (existing.into_owned(), value.into_owned()))
+        .collect();
+    {
+        let mut query = url.query_pairs_mut();
+        query.clear();
+        for (existing, value) in &pairs {
+            query.append_pair(existing, value);
+        }
+        query.append_pair(key, value);
+    }
+    url
+}
+
+/// 通用分頁：加上（或取代）`page` 查詢參數；第 1 頁回傳原網址。
+pub fn with_page_param(base: &Url, page: u32) -> Url {
+    if page <= 1 {
+        return base.clone();
+    }
+    set_query_param(base, "page", &page.to_string())
+}
+
+/// 列表頁第 `page` 頁的網址；找不到 adapter 時用通用的 `page` 參數。
+pub fn listing_page_url(url: &Url, page: u32) -> Url {
+    let adapters = default_adapters();
+    match adapter_for_listing(&adapters, url) {
+        Some(adapter) => adapter.page_url(url, page),
+        None => with_page_param(url, page),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn url(text: &str) -> Url {
+        Url::parse(text).unwrap()
+    }
 
     #[test]
     fn registry_finds_jabletv() {
@@ -209,5 +258,70 @@ mod tests {
 
         let other = Url::parse("https://example.com/videos/abc-123/").unwrap();
         assert!(adapter_for(&adapters, &other).is_none());
+    }
+
+    #[test]
+    fn page_urls_follow_site_rules() {
+        // 第 1 頁就是原網址。
+        for base in [
+            "https://missav.ai/dm1/new",
+            "https://jable.tv/new-release/",
+            "https://hanime1.me/?genre=abc",
+        ] {
+            assert_eq!(listing_page_url(&url(base), 1).as_str(), base);
+        }
+
+        // MissAV：加上 page 參數。
+        assert_eq!(
+            listing_page_url(&url("https://missav.ai/dm1/new"), 2).as_str(),
+            "https://missav.ai/dm1/new?page=2"
+        );
+        // 已有參數時用 &，並取代舊的 page。
+        assert_eq!(
+            listing_page_url(&url("https://missav.ai/dm1/new?page=2&sort=hot"), 3).as_str(),
+            "https://missav.ai/dm1/new?sort=hot&page=3"
+        );
+
+        // JableTV：分類頁用 /?from=N，搜尋頁用 &from=N。
+        assert_eq!(
+            listing_page_url(&url("https://jable.tv/new-release/"), 2).as_str(),
+            "https://jable.tv/new-release/?from=2"
+        );
+        assert_eq!(
+            listing_page_url(&url("https://jable.tv/search/abc/?q=x"), 2).as_str(),
+            "https://jable.tv/search/abc/?q=x&from=2"
+        );
+    }
+
+    #[test]
+    fn supjav_and_tnaflix_page_urls() {
+        let supjav = supjav::SupJav;
+        assert_eq!(
+            supjav
+                .page_url(&url("https://supjav.com/zh/category/abc"), 2)
+                .as_str(),
+            "https://supjav.com/zh/category/abc/page/2"
+        );
+        assert_eq!(
+            supjav
+                .page_url(&url("https://supjav.com/zh/?s=abc"), 2)
+                .as_str(),
+            "https://supjav.com/zh/page/2/?s=abc"
+        );
+
+        let tnaflix = tnaflix::TnaFlix;
+        assert_eq!(
+            tnaflix
+                .page_url(&url("https://www.tnaflix.com/new"), 3)
+                .as_str(),
+            "https://www.tnaflix.com/new/3"
+        );
+        // 路徑尾端是數字時取代，不累加。
+        assert_eq!(
+            tnaflix
+                .page_url(&url("https://www.tnaflix.com/new/2"), 3)
+                .as_str(),
+            "https://www.tnaflix.com/new/3"
+        );
     }
 }

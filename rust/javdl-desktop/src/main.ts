@@ -624,19 +624,40 @@ function renderListingItem(item: ListingItem): HTMLElement {
 }
 
 let browseSeq = 0;
+let currentBaseUrl: string | null = null;
+let currentPage = 1;
+let hasNextPage = false;
 
-async function browseAt(url: string): Promise<void> {
+const pagePrev = document.querySelector<HTMLButtonElement>("#page-prev")!;
+const pageNext = document.querySelector<HTMLButtonElement>("#page-next")!;
+const pageLabel = document.querySelector<HTMLElement>("#page-label")!;
+
+/// 更新分頁列：頁碼、上一頁／下一頁是否可用。
+function updatePager(): void {
+  pageLabel.textContent = `第 ${currentPage} 頁`;
+  pagePrev.disabled = currentPage <= 1;
+  pageNext.disabled = !hasNextPage;
+}
+
+async function browseAt(url: string, page = 1): Promise<void> {
   const seq = ++browseSeq;
   browseButton.disabled = true;
   browseMessage.textContent = "載入中…";
   try {
-    const items = await invoke<ListingItem[]>("browse_page", { url });
+    const items = await invoke<ListingItem[]>("browse_page", { url, page });
     if (seq !== browseSeq) {
       return; // 使用者已切換到別的站點／分類，丟棄過期結果。
     }
+    if (page === 1) {
+      currentBaseUrl = url;
+    }
+    currentPage = page;
+    // 對照原版：一頁有 12 部以上就假設還有下一頁。
+    hasNextPage = items.length >= 12;
     currentItems = items;
     selected.clear();
     updateSelectionUi();
+    updatePager();
     browseMessage.textContent = `找到 ${items.length} 部影片`;
     browseResults.replaceChildren(...items.map(renderListingItem));
   } catch (error) {
@@ -649,6 +670,17 @@ async function browseAt(url: string): Promise<void> {
     }
   }
 }
+
+pagePrev.addEventListener("click", () => {
+  if (currentBaseUrl && currentPage > 1) {
+    void browseAt(currentBaseUrl, currentPage - 1);
+  }
+});
+pageNext.addEventListener("click", () => {
+  if (currentBaseUrl && hasNextPage) {
+    void browseAt(currentBaseUrl, currentPage + 1);
+  }
+});
 
 async function browse(): Promise<void> {
   const query = browseUrl.value.trim();

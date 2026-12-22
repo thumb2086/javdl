@@ -393,6 +393,26 @@ impl SiteAdapter for TnaFlix {
         video_id(url).is_some()
     }
 
+    fn page_url(&self, base: &Url, page: u32) -> Url {
+        // 對照原版：搜尋／帶查詢字串用 `page` 參數，否則用路徑 `/N`。
+        if page <= 1 {
+            return base.clone();
+        }
+        if base.query().is_some() || base.path().contains("search.php") {
+            return crate::set_query_param(base, "page", &page.to_string());
+        }
+        let path = base.path().trim_end_matches('/');
+        let prefix = match path.rsplit_once('/') {
+            Some((head, last)) if !last.is_empty() && last.chars().all(|c| c.is_ascii_digit()) => {
+                head
+            }
+            _ => path,
+        };
+        let mut url = base.clone();
+        url.set_path(&format!("{prefix}/{page}"));
+        url
+    }
+
     fn parse_video_page(&self, url: &Url, html: &str) -> Result<VideoPage, SiteError> {
         let _id = video_id(url).ok_or(SiteError::UnsupportedUrl)?;
         let document = Html::parse_document(html);
