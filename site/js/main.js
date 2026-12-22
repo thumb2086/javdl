@@ -48,6 +48,17 @@
     el.textContent = String(new Date().getFullYear());
   });
 
+  /* Latest version chip（首頁） */
+  var versionChip = document.getElementById("latestVersion");
+  if (versionChip) {
+    fetch("https://api.github.com/repos/thumb2086/javdl/releases/latest")
+      .then(function (res) { return res.json(); })
+      .then(function (release) {
+        if (release && release.tag_name) versionChip.textContent = release.tag_name;
+      })
+      .catch(function () {});
+  }
+
   /* Version history on download page */
   var verList = document.getElementById("versionList");
   if (verList) {
