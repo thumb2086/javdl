@@ -990,9 +990,11 @@ pub(crate) static NONLEXICAL: &[(&str, &str, &str)] = &[
 ];
 
 /// Python `PHRASE_COUNT`（依正規化 key 去重後的片語條數）。
+#[cfg(test)]
 pub(crate) const PHRASE_COUNT: usize = 904;
 
 /// Python `NONLEXICAL_COUNT`。
+#[cfg(test)]
 pub(crate) const NONLEXICAL_COUNT: usize = 73;
 
 /// 測試期望值：全部由 Python 原版實際執行後產生。

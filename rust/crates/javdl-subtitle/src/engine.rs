@@ -17,6 +17,7 @@ use crate::domain::{
     postprocess_taiwan,
 };
 use crate::llm::{HttpTransport, LanguagePair, LlmSettings, TranslateHooks, translate_cues};
+use crate::phrase_memory::{exact_translation, restore_terminal_punctuation};
 use crate::providers::{Provider, SubtitlePayload, default_providers, find_provider, search_all};
 
 // ── 錯誤 ────────────────────────────────────────────────────────
@@ -172,6 +173,12 @@ pub fn align_translated(
 }
 
 /// 用 LLM 翻譯整條字幕軌。
+///
+/// 流程對齊原版 `subtitle_engine.translate_cues`：
+/// 1. 先查片語記憶（`exact_translation`，整句精確命中就直接採用，不送模型）；
+/// 2. 只有沒命中的 cue 才交給 LLM；
+/// 3. 台灣繁中只對模型輸出做用語轉換，英文則全部做大小寫潤飾；
+/// 4. 所有 cue（含片語命中）最後都補回終端標點。
 pub async fn translate_track(
     client: &HttpClient,
     track: &SubtitleTrack,
@@ -183,32 +190,66 @@ pub async fn translate_track(
     if track.cues.is_empty() {
         return Ok(track.clone());
     }
-    let texts: Vec<String> = track.cues.iter().map(|cue| cue.text.clone()).collect();
-    let transport = HttpTransport::new(client);
-    let result = translate_cues(
-        &transport,
-        &texts,
-        settings,
-        api_key,
-        LanguagePair::new(source, target),
-        TranslateHooks::default(),
-    )
-    .await
-    .map_err(|error| EngineError::Llm(error.to_string()))?;
-    let mut translated = align_translated(track, result.translations)?;
-    // 對照原版：翻譯後依目標語言做台灣繁中／英文後處理。
-    let target_language = target.trim().to_ascii_lowercase();
-    let postprocess: fn(&str) -> String = if target_language.starts_with("zh") {
-        postprocess_taiwan
-    } else if target_language.starts_with("en") {
-        postprocess_english
-    } else {
-        return Ok(translated);
-    };
-    for cue in &mut translated.cues {
-        cue.text = postprocess(&cue.text);
+    let model_inputs: Vec<String> = track.cues.iter().map(|cue| cue.text.clone()).collect();
+
+    // 片語記憶：命中者直接採用，不送模型。
+    let mut resolved: Vec<Option<String>> = model_inputs
+        .iter()
+        .map(|text| exact_translation(text, source, target).map(str::to_owned))
+        .collect();
+    let from_memory: Vec<bool> = resolved.iter().map(Option::is_some).collect();
+
+    let misses: Vec<(usize, String)> = model_inputs
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| resolved[*index].is_none())
+        .map(|(index, text)| (index, text.clone()))
+        .collect();
+    if !misses.is_empty() {
+        let texts: Vec<String> = misses.iter().map(|(_, text)| text.clone()).collect();
+        let transport = HttpTransport::new(client);
+        let result = translate_cues(
+            &transport,
+            &texts,
+            settings,
+            api_key,
+            LanguagePair::new(source, target),
+            TranslateHooks::default(),
+        )
+        .await
+        .map_err(|error| EngineError::Llm(error.to_string()))?;
+        if result.translations.len() != misses.len() {
+            return Err(EngineError::Llm(format!(
+                "翻譯數量不符：{} 個譯文 vs {} 個 cue",
+                result.translations.len(),
+                misses.len()
+            )));
+        }
+        for ((index, _), translated) in misses.into_iter().zip(result.translations) {
+            resolved[index] = Some(translated);
+        }
     }
-    Ok(translated)
+
+    let target_language = target.trim().to_ascii_lowercase();
+    let convert_taiwan = target_language.starts_with("zh");
+    let polish_english = target_language.starts_with("en");
+    let mut cues = Vec::with_capacity(track.cues.len());
+    for (index, cue) in track.cues.iter().enumerate() {
+        let mut text = resolved[index].take().unwrap_or_default();
+        // 對照原版：`_to_taiwan_chinese` 只套用在模型輸出，片語記憶已是整理過的繁中。
+        if convert_taiwan && !from_memory[index] {
+            text = postprocess_taiwan(&text);
+        }
+        if polish_english {
+            text = postprocess_english(&text);
+        }
+        text = restore_terminal_punctuation(&model_inputs[index], &text, target);
+        cues.push(Cue {
+            text,
+            ..cue.clone()
+        });
+    }
+    Ok(SubtitleTrack { cues })
 }
 
 /// 翻譯本機字幕檔並寫出（CLI 與 MCP 共用）。
@@ -312,5 +353,26 @@ mod tests {
     fn asr_is_reported_as_unavailable() {
         let error = EngineError::AsrUnavailable;
         assert!(error.to_string().contains("尚未移植"));
+    }
+
+    #[tokio::test]
+    async fn phrase_memory_translates_without_the_model() {
+        let client = javdl_http::HttpClient::new(javdl_http::ClientOptions::default()).unwrap();
+        // 全部命中片語記憶時不會呼叫模型，所以空的 API key 也沒關係。
+        let settings = LlmSettings::active(crate::llm::LlmProvider::OpenAi, "test-model");
+        let track = SubtitleTrack {
+            cues: vec![
+                Cue::new(Duration::from_secs(1), Duration::from_secs(2), "やめて"),
+                Cue::new(Duration::from_secs(3), Duration::from_secs(4), "こんにちは"),
+            ],
+        };
+        let translated = translate_track(&client, &track, &settings, "", "ja", "en")
+            .await
+            .unwrap();
+        assert_eq!(translated.cues[0].text, "Stop.");
+        assert_eq!(translated.cues[1].text, "Hello.");
+        // 時間軸不變。
+        assert_eq!(translated.cues[0].start, Duration::from_secs(1));
+        assert_eq!(translated.cues[0].end, Duration::from_secs(2));
     }
 }

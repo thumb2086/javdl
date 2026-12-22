@@ -10,8 +10,11 @@ pub mod asr;
 pub mod domain;
 pub mod engine;
 pub mod llm;
+pub mod phrase_memory;
 pub mod providers;
 pub mod translate;
+
+mod phrase_memory_data;
 
 /// 這個 crate 的移植狀態。
 pub const PORT_STATE: &str = "模組骨架建立，移植中";
