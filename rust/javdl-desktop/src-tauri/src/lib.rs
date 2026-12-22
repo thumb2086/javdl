@@ -751,11 +751,22 @@ fn locate_player() -> Option<String> {
         .map(str::to_owned)
 }
 
+/// 顯示並聚焦主視窗（系統匣選單與圖示點擊共用）。
+fn show_main_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let mut config = AppConfig::load(&javdl_config::config_path())
                 .unwrap_or_else(|error| {
@@ -832,7 +843,57 @@ pub fn run() {
                     javdl_config::config_path().with_file_name("bookmarks.json"),
                 ),
             });
+
+            // 系統匣：關閉視窗後仍可在背景下載，從匣圖示重新開啟或結束。
+            {
+                use tauri::menu::{Menu, MenuItem};
+                use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+
+                let show_item = MenuItem::with_id(app, "show", "顯示視窗", true, None::<&str>)?;
+                let quit_item = MenuItem::with_id(app, "quit", "結束", true, None::<&str>)?;
+                let menu = Menu::with_items(app, &[&show_item, &quit_item])?;
+                let mut tray = TrayIconBuilder::new()
+                    .tooltip("JAV Downloader")
+                    .menu(&menu)
+                    .show_menu_on_left_click(false)
+                    .on_menu_event(|app, event| match event.id.as_ref() {
+                        "show" => show_main_window(app),
+                        "quit" => app.exit(0),
+                        _ => {}
+                    })
+                    .on_tray_icon_event(|tray, event| {
+                        if let TrayIconEvent::Click {
+                            button: MouseButton::Left,
+                            button_state: MouseButtonState::Up,
+                            ..
+                        } = event
+                        {
+                            show_main_window(tray.app_handle());
+                        }
+                    });
+                if let Some(icon) = app.default_window_icon() {
+                    tray = tray.icon(icon.clone());
+                }
+                tray.build(app)?;
+            }
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            // 關閉視窗時若還有下載，縮到系統匣繼續跑（對照原版的關閉保護）。
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let state = window.app_handle().state::<AppState>();
+                let active = state.jobs.list().iter().any(|job| {
+                    matches!(
+                        job.state,
+                        javdl_service::jobs::JobState::Queued
+                            | javdl_service::jobs::JobState::Running
+                    )
+                });
+                if active {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             enqueue_download,

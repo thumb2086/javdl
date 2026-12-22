@@ -1,5 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
+import { readText } from "@tauri-apps/plugin-clipboard-manager";
+import {
+  isPermissionGranted,
+  requestPermission,
+  sendNotification,
+} from "@tauri-apps/plugin-notification";
 import type Hls from "hls.js";
 
 import { applyLanguage, currentLang, setLanguage, t } from "./i18n";
@@ -357,8 +363,44 @@ async function refresh(): Promise<void> {
     currentJobs = await invoke<JobSnapshot[]>("list_jobs");
     renderSummary();
     renderJobs();
+    notifyFinished();
   } catch (error) {
     formMessage.textContent = String(error);
+  }
+}
+
+// ── 完成通知 ─────────────────────────────────────────────────
+
+/** 已通知過的工作；null 表示還沒完成第一次載入。 */
+let notifiedJobs: Set<string> | null = null;
+
+/// 有新完成的工作時發系統通知（第一次載入不通知既有項目）。
+function notifyFinished(): void {
+  const completed = currentJobs.filter((job) => job.state === "completed");
+  if (notifiedJobs === null) {
+    notifiedJobs = new Set(completed.map((job) => job.id));
+    return;
+  }
+  for (const job of completed) {
+    if (notifiedJobs.has(job.id)) {
+      continue;
+    }
+    notifiedJobs.add(job.id);
+    void notify("下載完成", job.output ?? job.url);
+  }
+}
+
+async function notify(title: string, body: string): Promise<void> {
+  try {
+    let granted = await isPermissionGranted();
+    if (!granted) {
+      granted = (await requestPermission()) === "granted";
+    }
+    if (granted) {
+      sendNotification({ title, body });
+    }
+  } catch {
+    // 系統不支援通知時忽略。
   }
 }
 
@@ -1362,3 +1404,44 @@ const appVersion = document.querySelector<HTMLElement>("#app-version")!;
 void getVersion().then((version) => {
   appVersion.textContent = `v${version}`;
 });
+
+// ── 剪貼簿監聽 ────────────────────────────────────────────────
+// 複製影片網址時自動帶入下載欄位（對照原版每 800ms 輪詢）。
+
+const CLIPBOARD_KEY = "javdl.clipboard";
+let clipboardEnabled = localStorage.getItem(CLIPBOARD_KEY) !== "off";
+let lastClipboard = "";
+const VIDEO_URL = /^https?:\/\/\S+$/;
+const KNOWN_HOST = /(missav|jable|hanime1|hanime|huangguo|tnaflix|91porn|javdb|supjav)\./i;
+
+const settingsClipboard = document.querySelector<HTMLInputElement>("#settings-clipboard");
+if (settingsClipboard) {
+  settingsClipboard.checked = clipboardEnabled;
+  settingsClipboard.addEventListener("change", () => {
+    clipboardEnabled = settingsClipboard.checked;
+    localStorage.setItem(CLIPBOARD_KEY, clipboardEnabled ? "on" : "off");
+  });
+}
+
+setInterval(() => {
+  if (!clipboardEnabled) {
+    return;
+  }
+  void (async () => {
+    try {
+      const text = (await readText())?.trim() ?? "";
+      if (!text || text === lastClipboard) {
+        return;
+      }
+      lastClipboard = text;
+      if (!VIDEO_URL.test(text) || (!KNOWN_HOST.test(text) && !text.includes(".m3u8"))) {
+        return;
+      }
+      urlInput.value = text;
+      switchTab("download");
+      formMessage.textContent = "已從剪貼簿帶入網址";
+    } catch {
+      // 讀不到剪貼簿就跳過這一輪。
+    }
+  })();
+}, 800);

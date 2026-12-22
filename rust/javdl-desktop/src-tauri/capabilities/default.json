@@ -6,6 +6,8 @@
   "permissions": [
     "core:default",
     "opener:default",
-    "updater:default"
+    "updater:default",
+    "clipboard-manager:allow-read-text",
+    "notification:default"
   ]
 }
