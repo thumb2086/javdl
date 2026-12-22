@@ -544,6 +544,17 @@ function renderListingItem(item: ListingItem): HTMLElement {
   title.className = "video-title";
   title.textContent = item.title;
   title.title = item.title;
+  // 點封面或標題：跳到下載頁，自動載入資訊與預覽。
+  const openDetail = () => {
+    urlInput.value = item.url;
+    switchTab("download");
+    metadataButton.click();
+    previewButton.click();
+  };
+  title.addEventListener("click", openDetail);
+  if (item.cover) {
+    card.querySelector("img")?.addEventListener("click", openDetail);
+  }
   const meta = document.createElement("p");
   meta.className = "meta";
   meta.textContent = [item.duration, item.date].filter(Boolean).join(" · ");
@@ -786,15 +797,18 @@ const statusText = document.querySelector<HTMLElement>("#status-text")!;
 const tabs = document.querySelectorAll<HTMLButtonElement>("[data-tab]");
 const panels = document.querySelectorAll<HTMLElement>("[data-panel]");
 
+/// 切換分頁（導覽列與卡片點擊共用）。
+function switchTab(name: string): void {
+  for (const tab of tabs) {
+    tab.classList.toggle("active", tab.dataset.tab === name);
+  }
+  for (const panel of panels) {
+    panel.classList.toggle("active", panel.dataset.panel === name);
+  }
+}
+
 for (const tab of tabs) {
-  tab.addEventListener("click", () => {
-    for (const other of tabs) {
-      other.classList.toggle("active", other === tab);
-    }
-    for (const panel of panels) {
-      panel.classList.toggle("active", panel.dataset.panel === tab.dataset.tab);
-    }
-  });
+  tab.addEventListener("click", () => switchTab(tab.dataset.tab ?? "browse"));
 }
 
 const sitePills = document.querySelectorAll<HTMLButtonElement>("[data-site]");

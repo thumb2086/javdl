@@ -436,6 +436,15 @@ button:disabled {
   transform: translateY(-2px);
 }
 
+.video-card img,
+.video-title {
+  cursor: pointer;
+}
+
+.video-title:hover {
+  color: var(--accent-2);
+}
+
 .video-card {
   align-self: start;
 }
