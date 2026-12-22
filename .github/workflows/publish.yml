@@ -1,0 +1,55 @@
+name: Publish npm
+
+# 使用 npm Trusted Publishing（OIDC）：不需要 NPM_TOKEN。
+# npm 套件頁的 Trusted Publisher 設定必須與這個檔名一致：publish.yml
+on:
+  workflow_dispatch:
+  # 之後要自動發佈再打開：
+  # push:
+  #   tags: ["v*"]
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    name: 發佈 @thumb2087/javdl
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+
+      - name: 安裝 NASM（BoringSSL 建置需要）
+        run: choco install nasm -y --no-progress
+
+      - name: 建置 CLI
+        run: cargo build --release -p javdl-app
+
+      - name: 放入 npm 套件
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force packaging/npm/native/win32-x64 | Out-Null
+          Copy-Item target/release/javdl.exe packaging/npm/native/win32-x64/javdl.exe
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+
+      - name: 升級 npm（Trusted Publishing 需要 11.5.1 以上）
+        run: npm install -g npm@latest
+
+      - name: npm 版本與登入狀態
+        run: |
+          npm --version
+          node --version
+
+      - name: 發佈
+        working-directory: packaging/npm
+        run: npm publish --access=public
