@@ -590,9 +590,14 @@ struct PreviewView {
 #[tauri::command]
 async fn preview_url(state: State<'_, AppState>, url: String) -> Result<PreviewView, String> {
     let parsed = Url::parse(&url).map_err(|error| format!("網址無效: {error}"))?;
-    let resolved = javdl_service::download::resolve_source(state.jobs.client(), &parsed)
-        .await
-        .map_err(|error| error.to_string())?;
+    let resolver = state.jobs.embed_resolver();
+    let resolved = javdl_service::download::resolve_source_with(
+        state.jobs.client(),
+        &parsed,
+        resolver.as_ref(),
+    )
+    .await
+    .map_err(|error| error.to_string())?;
     let (target, headers, kind) = match resolved.source {
         javdl_sites::PlaybackSource::Hls { url, headers } => (url, headers, "hls"),
         javdl_sites::PlaybackSource::DirectMp4 { url, headers } => (url, headers, "mp4"),
@@ -680,6 +685,107 @@ fn open_login_window(app: tauri::AppHandle, url: String) -> Result<(), String> {
 
 fn login_label(host: &str) -> String {
     format!("login-{}", host.replace('.', "-"))
+}
+
+// ── 播放器入口解析（隱藏 WebView） ───────────────────────────
+
+/// 注入頁面的腳本：找出播放器載入的 m3u8，導到哨兵網址交回 Rust。
+const HARVEST_JS: &str = r#"
+(() => {
+  const seen = new Set();
+  const report = (url) => {
+    if (seen.has(url)) return;
+    seen.add(url);
+    location.href = "https://javdl.invalid/harvest?stream=" + encodeURIComponent(url);
+  };
+  const scan = () => {
+    try {
+      for (const entry of performance.getEntriesByType("resource")) {
+        if (/\.m3u8(\?|$)/i.test(entry.name)) { report(entry.name); return; }
+      }
+      const video = document.querySelector("video");
+      if (video && video.src && /\.m3u8/i.test(video.src)) report(video.src);
+    } catch (error) {}
+  };
+  setInterval(scan, 500);
+})();
+"#;
+
+/// 哨兵主機：頁面用導覽把結果交回 Rust（不需要啟用遠端 IPC）。
+const HARVEST_SENTINEL: &str = "javdl.invalid";
+
+/// 在隱藏 WebView 開啟頁面，等播放器自己算出簽章並載入 m3u8，回傳串流網址。
+///
+/// 這是 HanimeTV 這類「播放需要執行站方程式」的站點的通用解法：
+/// 讓真實的頁面在 WebView 裡跑，只收回它最後載入的串流網址。
+async fn harvest_stream(app: tauri::AppHandle, page: Url) -> Option<Url> {
+    let label = format!(
+        "harvest-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_millis())
+            .unwrap_or(0)
+    );
+    let (tx, rx) = tokio::sync::oneshot::channel::<String>();
+    let tx = std::sync::Arc::new(std::sync::Mutex::new(Some(tx)));
+    let nav_tx = std::sync::Arc::clone(&tx);
+    let build_app = app.clone();
+    let build_label = label.clone();
+    let (ready_tx, ready_rx) = tokio::sync::oneshot::channel::<Result<(), String>>();
+    app.run_on_main_thread(move || {
+        let result = tauri::WebviewWindowBuilder::new(
+            &build_app,
+            &build_label,
+            tauri::WebviewUrl::External(page),
+        )
+        .title("解析播放器")
+        .visible(false)
+        .user_agent(javdl_http::CHROME_UA)
+        .initialization_script(HARVEST_JS)
+        .on_navigation(move |url| {
+            if url.host_str() != Some(HARVEST_SENTINEL) {
+                return true;
+            }
+            let stream = url
+                .query_pairs()
+                .find(|(key, _)| key == "stream")
+                .map(|(_, value)| value.into_owned());
+            if let Some(stream) = stream
+                && let Some(tx) = nav_tx
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .take()
+            {
+                let _ = tx.send(stream);
+            }
+            // 取消導覽：哨兵網址只是資料通道。
+            false
+        })
+        .build()
+        .map(|_| ())
+        .map_err(|error| error.to_string());
+        let _ = ready_tx.send(result);
+    })
+    .ok()?;
+    ready_rx.await.ok()?.ok()?;
+    let stream = tokio::time::timeout(std::time::Duration::from_secs(45), rx)
+        .await
+        .ok()
+        .and_then(Result::ok);
+    if let Some(window) = app.get_webview_window(&label) {
+        let _ = window.close();
+    }
+    stream.and_then(|stream| Url::parse(&stream).ok())
+}
+
+/// 手動解析播放器入口（前端測試與「在瀏覽器解析」按鈕用）。
+#[tauri::command]
+async fn harvest_stream_command(app: tauri::AppHandle, page: String) -> Result<String, String> {
+    let url = Url::parse(&page).map_err(|error| format!("網址無效: {error}"))?;
+    harvest_stream(app, url)
+        .await
+        .map(|url| url.to_string())
+        .ok_or_else(|| "45 秒內找不到串流網址".to_owned())
 }
 
 #[tauri::command]
@@ -972,6 +1078,20 @@ pub fn run() {
                 jobs.client().clone(),
             ))
             .map_err(|error| format!("啟動預覽伺服器失敗: {error}"))?;
+            // 播放器入口解析器：在隱藏 WebView 執行站方程式（HanimeTV 簽章等）。
+            let resolver_app = app.handle().clone();
+            let resolver: javdl_service::download::EmbedResolver =
+                std::sync::Arc::new(move |page: Url| {
+                    let app = resolver_app.clone();
+                    Box::pin(async move {
+                        let stream = harvest_stream(app, page).await?;
+                        Some(javdl_sites::PlaybackSource::Hls {
+                            url: stream,
+                            headers: vec![("Referer".to_owned(), "https://hanime.tv/".to_owned())],
+                        })
+                    })
+                });
+            jobs.set_embed_resolver(Some(resolver));
             app.manage(AppState {
                 jobs,
                 config: Mutex::new(config),
@@ -1069,6 +1189,7 @@ pub fn run() {
             site_tags,
             open_login_window,
             capture_login_cookies,
+            harvest_stream_command,
             list_bookmarks,
             add_bookmark,
             remove_bookmark,

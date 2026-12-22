@@ -1885,3 +1885,26 @@ playerSubtitleOff.addEventListener("click", () => {
   applyPlayerSubtitle();
   playerSubtitleMessage.textContent = "已關閉字幕";
 });
+
+// ── 瀏覽器解析（執行站方播放器取得串流） ─────────────────────
+
+const harvestButton = document.querySelector<HTMLButtonElement>("#harvest-button")!;
+
+harvestButton.addEventListener("click", async () => {
+  const url = urlInput.value.trim();
+  if (!url) {
+    formMessage.textContent = "請先輸入網址";
+    return;
+  }
+  harvestButton.disabled = true;
+  formMessage.textContent = "在隱藏瀏覽器中解析播放器…";
+  try {
+    const stream = await invoke<string>("harvest_stream_command", { page: url });
+    urlInput.value = stream;
+    formMessage.textContent = `解析到串流: ${stream}`;
+  } catch (error) {
+    formMessage.textContent = String(error);
+  } finally {
+    harvestButton.disabled = false;
+  }
+});

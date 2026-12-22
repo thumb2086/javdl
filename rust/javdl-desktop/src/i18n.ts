@@ -116,6 +116,7 @@ const EN: Record<string, string> = {
   "載入字幕": "Load subtitle",
   "關閉字幕": "Turn off subtitles",
   "字幕檔路徑（SRT／VTT／ASS）": "Subtitle file path (SRT/VTT/ASS)",
+  "瀏覽器解析": "Resolve in browser",
 };
 
 const ZH: Record<string, string> = {};
@@ -227,6 +228,7 @@ const ZH_HANS_T: Record<string, string> = {
   "Load subtitle": "加载字幕",
   "Turn off subtitles": "关闭字幕",
   "Subtitle file path (SRT/VTT/ASS)": "字幕文件路径（SRT/VTT/ASS）",
+  "Resolve in browser": "浏览器解析",
 };
 
 const JA_T: Record<string, string> = {
@@ -331,6 +333,7 @@ const JA_T: Record<string, string> = {
   "Load subtitle": "字幕を読み込む",
   "Turn off subtitles": "字幕をオフ",
   "Subtitle file path (SRT/VTT/ASS)": "字幕ファイルのパス（SRT／VTT／ASS）",
+  "Resolve in browser": "ブラウザで解析",
 };
 
 const KO_T: Record<string, string> = {
@@ -435,6 +438,7 @@ const KO_T: Record<string, string> = {
   "Load subtitle": "자막 불러오기",
   "Turn off subtitles": "자막 끄기",
   "Subtitle file path (SRT/VTT/ASS)": "자막 파일 경로（SRT/VTT/ASS）",
+  "Resolve in browser": "브라우저로 분석",
 };
 
 function byChinese(source: Record<string, string>): Record<string, string> {

@@ -87,6 +87,8 @@ struct Inner {
     cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
     /// 每個工作的原始請求，供重試與佇列持久化。
     requests: Mutex<HashMap<String, DownloadRequest>>,
+    /// 播放器入口解析器（桌面 App 注入 WebView 版；CLI／MCP 沒有）。
+    embed_resolver: Mutex<Option<crate::download::EmbedResolver>>,
     /// 佇列持久化檔案；`None` 表示不持久化（測試或一次性執行）。
     queue_path: Mutex<Option<PathBuf>>,
     /// 跨工作共用的速率限制。
@@ -133,6 +135,7 @@ impl JobManager {
                 jobs: Mutex::new(HashMap::new()),
                 cancels: Mutex::new(HashMap::new()),
                 requests: Mutex::new(HashMap::new()),
+                embed_resolver: Mutex::new(None),
                 queue_path: Mutex::new(None),
                 rate_limiter: Arc::new(javdl_download::engine::RateLimiter::new(
                     limits.speed_limit_bps,
@@ -216,6 +219,11 @@ impl JobManager {
                 }
             };
 
+            let embed_resolver = inner
+                .embed_resolver
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone();
             let mut request = request;
             if request.output.as_os_str().is_empty() {
                 request.output = output_root;
@@ -228,6 +236,7 @@ impl JobManager {
                     global_segments: Some(inner.segment_permits.clone()),
                     speed_limit_bps: inner.limits.speed_limit_bps,
                     rate_limiter: Some(inner.rate_limiter.clone()),
+                    embed_resolver,
                 },
                 on_progress,
             )
@@ -409,6 +418,24 @@ impl JobManager {
         }
         self.persist_queue();
         finished.len()
+    }
+
+    /// 設定播放器入口解析器（之後開始的工作就會用它）。
+    pub fn set_embed_resolver(&self, resolver: Option<crate::download::EmbedResolver>) {
+        *self
+            .inner
+            .embed_resolver
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = resolver;
+    }
+
+    /// 目前的播放器入口解析器。
+    pub fn embed_resolver(&self) -> Option<crate::download::EmbedResolver> {
+        self.inner
+            .embed_resolver
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 
     /// 調整同時執行的下載工作數（1–32；之後開始的工作立即套用）。

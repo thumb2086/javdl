@@ -35,7 +35,16 @@ pub struct DownloadContext {
     pub speed_limit_bps: u64,
     /// 跨工作共用的速率限制（有值時以它為準，所有工作共用同一個上限）。
     pub rate_limiter: Option<std::sync::Arc<javdl_download::engine::RateLimiter>>,
+    /// 播放器入口需要執行站方程式的解析器（桌面 App 用隱藏 WebView）。
+    pub embed_resolver: Option<EmbedResolver>,
 }
+
+/// 把站點播放器入口（Embed）解析成真正的播放來源。
+///
+/// 輸入是影片頁網址；無法解析時回 `None`。
+pub type EmbedResolver = std::sync::Arc<
+    dyn Fn(Url) -> futures::future::BoxFuture<'static, Option<PlaybackSource>> + Send + Sync,
+>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DownloadOutcome {
@@ -435,8 +444,17 @@ pub struct ResolvedSource {
 
 /// 解析影片頁或 m3u8 網址，取得第一個可用的播放來源。
 ///
-/// 下載與串流預覽共用這條路徑。
+/// 下載與串流預覽共用這條路徑；`embed` 有值時可以解析需要執行站方程式的播放器入口。
 pub async fn resolve_source(client: &HttpClient, url: &Url) -> Result<ResolvedSource> {
+    resolve_source_with(client, url, None).await
+}
+
+/// 同 [`resolve_source`]，但可帶入播放器入口解析器。
+pub async fn resolve_source_with(
+    client: &HttpClient,
+    url: &Url,
+    embed: Option<&EmbedResolver>,
+) -> Result<ResolvedSource> {
     let adapters = javdl_sites::default_adapters();
     match adapter_for(&adapters, url) {
         Some(adapter) => {
@@ -446,10 +464,20 @@ pub async fn resolve_source(client: &HttpClient, url: &Url) -> Result<ResolvedSo
             let html = String::from_utf8_lossy(&page.bytes);
             let parsed = adapter.parse_video_page(&page.final_url, &html)?;
             let sources = adapter.resolve_sources(client, &parsed, &html).await?;
-            let source = sources
+            let mut source = sources
                 .into_iter()
                 .next()
                 .ok_or_else(|| anyhow!("沒有可用的播放來源"))?;
+            // 播放器入口（例如 HanimeTV 的 JS 簽章）：交給外部解析器。
+            if let PlaybackSource::Embed { ref server, .. } = source {
+                let server = server.clone();
+                source = match embed {
+                    Some(resolver) => resolver(url.clone())
+                        .await
+                        .ok_or_else(|| anyhow!("播放器入口尚未解析: {server}"))?,
+                    None => return Err(anyhow!("播放器入口尚未解析: {server}")),
+                };
+            }
             let title = if parsed.code.is_empty() {
                 parsed.title.clone()
             } else {
@@ -490,7 +518,7 @@ where
         title,
         cover,
         worker_cap,
-    } = resolve_source(client, &request.url).await?;
+    } = resolve_source_with(client, &request.url, context.embed_resolver.as_ref()).await?;
     let workers = request.workers.min(worker_cap.unwrap_or(usize::MAX)).max(1);
 
     let name = javdl_core::filename::sanitize_filename(&request.name.clone().unwrap_or(title));

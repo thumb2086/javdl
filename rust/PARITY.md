@@ -7,7 +7,8 @@
 |---|---|---|---|
 | `gui_modern.py`（CustomTkinter GUI） | `javdl-desktop`（Tauri 2＋Web 前端） | done | 版面對照原版截圖：頂部、分頁、站點膠囊、分類下拉、卡片牆、狀態列 |
 | `download_core.py`、`download_manager.py` | `javdl-download`、`javdl-service` | done | HLS、直接 MP4、續傳、重試、取消、全域 2 工作限流 |
-| `video_preview.py`（VLC） | `javdl-preview`＋hls.js | done（方式不同） | 原版開 VLC；我們用本機 HLS 代理＋WebView 播放器，不需要外部程式 |
+| `video_preview.py`（VLC） | `javdl-preview`＋hls.js | done（方式不同） | 原版開 VLC；我們用本機 HLS 代理＋WebView 播放器，不需要外部程式；代理有 128 MB LRU 快取與 HEAD |
+| HanimeTV 播放（`hanimetv_extractor.mjs`） | `javdl-desktop`（隱藏 WebView） | done（方式不同） | 原版用 Node 執行 vendor JS；我們在隱藏 WebView 開啟真實頁面，讓站方播放器自己算簽章，再回收 m3u8 網址（哨兵導覽，不需遠端 IPC） |
 | `metadata_fetcher.py` | `javdl-metadata` | done | MissAV、JableTV、SupJav、Hanime1 的 detail 欄位 |
 | `subtitle_engine.py`、`subtitle_domain.py`、`subtitle/` | `javdl-subtitle` | 部分 | 領域模型、5 個線上字幕庫、LLM 翻譯、片語記憶（904 條）、翻譯記憶完成；ASR／本機翻譯需要原生引擎與模型 |
 | `llm_translation.py` | `javdl-subtitle::llm` | done | OpenAI、Anthropic、Gemini、DeepSeek、Ollama、OpenAI-compatible |
@@ -42,4 +43,4 @@
 2. **自動更新**：已完成（公開 repo `thumb2086/javdl`、簽章金鑰已設為 GitHub secret，端到端實測通過）。
 3. **Cloudflare**：站點仍可能直接請求 403；App 已提供登入視窗擷取 `cf_clearance`（與 UA 配對）。SupJav 即使帶正常指紋也 403，已從 App 移除。
 4. **Docker 映像**：Docker Desktop 未執行，尚未建置。
-5. **HanimeTV**：播放需要執行站方 JS 產生簽章，靜態解析無法完成握手。
+5. **HanimeTV**：播放需要執行站方 JS 產生簽章。桌面 App 改在隱藏 WebView 開真實頁面，由站方播放器完成握手後回收 m3u8 網址（`harvest_stream`）；CLI／MCP 沒有 WebView，這類入口仍無法解析。
