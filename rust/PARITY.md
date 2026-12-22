@@ -9,12 +9,12 @@
 | `download_core.py`、`download_manager.py` | `javdl-download`、`javdl-service` | done | HLS、直接 MP4、續傳、重試、取消、全域 2 工作限流 |
 | `video_preview.py`（VLC） | `javdl-preview`＋hls.js | done（方式不同） | 原版開 VLC；我們用本機 HLS 代理＋WebView 播放器，不需要外部程式 |
 | `metadata_fetcher.py` | `javdl-metadata` | done | MissAV、JableTV、SupJav、Hanime1 的 detail 欄位 |
-| `subtitle_engine.py`、`subtitle_domain.py`、`subtitle/` | `javdl-subtitle` | 部分 | 領域模型、5 個線上字幕庫、LLM 翻譯完成；ASR／本機翻譯需要原生引擎與模型 |
+| `subtitle_engine.py`、`subtitle_domain.py`、`subtitle/` | `javdl-subtitle` | 部分 | 領域模型、5 個線上字幕庫、LLM 翻譯、片語記憶（904 條）、翻譯記憶完成；ASR／本機翻譯需要原生引擎與模型 |
 | `llm_translation.py` | `javdl-subtitle::llm` | done | OpenAI、Anthropic、Gemini、DeepSeek、Ollama、OpenAI-compatible |
 | `M3U8Sites/`（9 個 adapter） | `javdl-sites` | done | JableTV、MissAV、SupJav、Hanime1、Huangguo、JavDB、HanimeTV、TnaFlix、91Porn |
 | 站點鏡像（`.net`／`.org` 等） | `javdl-sites` | 部分 | SupJav 三網域、JableTV `www` 已支援；其餘站點以原版清單為主 |
 | 分類／列表（`CATEGORIES`、`HOMEPAGE_SECTIONS`） | `javdl-sites::catalog` | done | 全部站點 |
-| 左側標籤（`SIDEBAR_TAGS`） | `javdl-sites::catalog::sidebar` | done | JableTV 111 個標籤、8 組 |
+| 左側標籤（`SIDEBAR_TAGS`） | `javdl-sites::catalog::sidebar` | done | JableTV 111 個標籤、8 組；Hanime1 篩選 240 個標籤、9 組（`?tags[]=`） |
 | 書籤／收藏 | `javdl-service::bookmarks` | done | 版本化 JSON、URL 去重 |
 | `jable_smalltool.py`（監控） | `javdl-service::watcher` | done | 間隔排程、去重、自動排入下載 |
 | `config.py` | `javdl-config` | done（格式自訂） | ADR-005：自己的版本化 JSON，不沿用舊格式 |
