@@ -623,20 +623,30 @@ function renderListingItem(item: ListingItem): HTMLElement {
   return card;
 }
 
+let browseSeq = 0;
+
 async function browseAt(url: string): Promise<void> {
+  const seq = ++browseSeq;
   browseButton.disabled = true;
   browseMessage.textContent = "載入中…";
   try {
     const items = await invoke<ListingItem[]>("browse_page", { url });
+    if (seq !== browseSeq) {
+      return; // 使用者已切換到別的站點／分類，丟棄過期結果。
+    }
     currentItems = items;
     selected.clear();
     updateSelectionUi();
     browseMessage.textContent = `找到 ${items.length} 部影片`;
     browseResults.replaceChildren(...items.map(renderListingItem));
   } catch (error) {
-    browseMessage.textContent = String(error);
+    if (seq === browseSeq) {
+      browseMessage.textContent = String(error);
+    }
   } finally {
-    browseButton.disabled = false;
+    if (seq === browseSeq) {
+      browseButton.disabled = false;
+    }
   }
 }
 
@@ -658,6 +668,8 @@ async function browse(): Promise<void> {
 }
 
 browseButton.addEventListener("click", () => void browse());
+// 換分類就直接載入，不必再按「搜尋」。
+browseSection.addEventListener("change", () => void browse());
 
 // ── 監控 ──────────────────────────────────────────────────────
 
@@ -838,6 +850,8 @@ async function selectSite(site: string): Promise<void> {
     );
     const groups = await invoke<TagGroup[]>("site_tags", { site });
     tagSidebar.replaceChildren(...groups.map(renderTagGroup));
+    // 切換站點後直接載入預設分類，不必再按一次。
+    await browse();
   } catch (error) {
     browseMessage.textContent = String(error);
   }
