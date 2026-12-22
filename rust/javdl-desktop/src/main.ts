@@ -104,9 +104,14 @@ function stateLabel(state: JobSnapshot["state"]): string {
 }
 
 const languageSelect = document.querySelector<HTMLSelectElement>("#language")!;
+// `?lang=ja` 方便測試（會像使用者手動切換一樣記住）。
+const queryLang = new URLSearchParams(location.search).get("lang");
+if (queryLang && ["zh", "en", "zh-Hans", "ja", "ko"].includes(queryLang)) {
+  setLanguage(queryLang as typeof currentLang);
+}
 languageSelect.value = currentLang;
 languageSelect.addEventListener("change", () => {
-  setLanguage(languageSelect.value === "en" ? "en" : "zh");
+  setLanguage(languageSelect.value as typeof currentLang);
   renderJobs();
   renderHistoryEntries();
 });
