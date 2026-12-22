@@ -1,0 +1,20 @@
+# syntax=docker/dockerfile:1
+
+# 建置階段：Rust + BoringSSL 需要的 C 工具鏈
+FROM rust:1.98-bookworm AS builder
+WORKDIR /src
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends cmake nasm clang libclang-dev \
+    && rm -rf /var/lib/apt/lists/*
+COPY . .
+RUN cargo build --release -p javdl-app
+
+# 執行階段：只要 binary、ffmpeg 與憑證
+FROM debian:bookworm-slim
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=builder /src/target/release/javdl /usr/local/bin/javdl
+WORKDIR /download
+ENTRYPOINT ["javdl"]
+CMD ["--help"]

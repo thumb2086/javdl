@@ -1,0 +1,1097 @@
+import { invoke } from "@tauri-apps/api/core";
+import type Hls from "hls.js";
+
+import { applyLanguage, currentLang, setLanguage, t } from "./i18n";
+
+interface JobSnapshot {
+  id: string;
+  url: string;
+  state: "queued" | "running" | "completed" | "failed" | "cancelled";
+  completed: number;
+  total: number;
+  bytes: number;
+  output: string | null;
+  error: string | null;
+}
+
+type Filter = "all" | "active" | "done" | "failed";
+
+const form = document.querySelector<HTMLFormElement>("#download-form")!;
+const urlInput = document.querySelector<HTMLInputElement>("#url")!;
+const qualitySelect = document.querySelector<HTMLSelectElement>("#quality")!;
+const workersInput = document.querySelector<HTMLInputElement>("#workers")!;
+const nameInput = document.querySelector<HTMLInputElement>("#name")!;
+const formMessage = document.querySelector<HTMLElement>("#form-message")!;
+const jobsContainer = document.querySelector<HTMLElement>("#jobs")!;
+const jobCount = document.querySelector<HTMLElement>("#job-count")!;
+const filters = document.querySelector<HTMLElement>("#filters")!;
+const outputRoot = document.querySelector<HTMLElement>("#output-root")!;
+const subtitleQuery = document.querySelector<HTMLInputElement>("#subtitle-query")!;
+const subtitleLanguage = document.querySelector<HTMLSelectElement>("#subtitle-language")!;
+const subtitleName = document.querySelector<HTMLInputElement>("#subtitle-name")!;
+const subtitleButton = document.querySelector<HTMLButtonElement>("#subtitle-button")!;
+const subtitleMessage = document.querySelector<HTMLElement>("#subtitle-message")!;
+const historyContainer = document.querySelector<HTMLElement>("#history")!;
+const clearHistoryButton = document.querySelector<HTMLButtonElement>("#clear-history")!;
+const browseUrl = document.querySelector<HTMLInputElement>("#browse-query")!;
+const browseSection = document.querySelector<HTMLSelectElement>("#browse-section")!;
+const browseButton = document.querySelector<HTMLButtonElement>("#browse-button")!;
+const browseMessage = document.querySelector<HTMLElement>("#browse-message")!;
+const browseResults = document.querySelector<HTMLElement>("#browse-results")!;
+const watchUrl = document.querySelector<HTMLInputElement>("#watch-url")!;
+const watchInterval = document.querySelector<HTMLInputElement>("#watch-interval")!;
+const watchQuality = document.querySelector<HTMLSelectElement>("#watch-quality")!;
+const watchAdd = document.querySelector<HTMLButtonElement>("#watch-add")!;
+const watchCheck = document.querySelector<HTMLButtonElement>("#watch-check")!;
+const watchMessage = document.querySelector<HTMLElement>("#watch-message")!;
+const watchTargets = document.querySelector<HTMLElement>("#watch-targets")!;
+const settingsOutput = document.querySelector<HTMLInputElement>("#settings-output")!;
+const settingsWorkers = document.querySelector<HTMLInputElement>("#settings-workers")!;
+const settingsQuality = document.querySelector<HTMLSelectElement>("#settings-quality")!;
+const settingsProxy = document.querySelector<HTMLInputElement>("#settings-proxy")!;
+const settingsSave = document.querySelector<HTMLButtonElement>("#settings-save")!;
+const settingsMessage = document.querySelector<HTMLElement>("#settings-message")!;
+const cfHost = document.querySelector<HTMLInputElement>("#cf-host")!;
+const cfCookie = document.querySelector<HTMLInputElement>("#cf-cookie")!;
+const cfUserAgent = document.querySelector<HTMLInputElement>("#cf-ua")!;
+const cfAdd = document.querySelector<HTMLButtonElement>("#cf-add")!;
+const cfOpen = document.querySelector<HTMLButtonElement>("#cf-open")!;
+const cfCapture = document.querySelector<HTMLButtonElement>("#cf-capture")!;
+const cfList = document.querySelector<HTMLElement>("#cf-list")!;
+
+interface CfOverride {
+  host: string;
+  cookie: string;
+  user_agent: string | null;
+}
+
+interface SettingsView {
+  output_root: string;
+  workers: number;
+  quality: string;
+  proxy: string | null;
+  update_endpoint: string | null;
+  cf_overrides: CfOverride[];
+}
+
+const STATE_LABELS: Record<JobSnapshot["state"], string> = {
+  queued: "排隊中",
+  running: "下載中",
+  completed: "完成",
+  failed: "失敗",
+  cancelled: "已取消",
+};
+
+// 狀態標籤要跟著語言切換。
+function stateLabel(state: JobSnapshot["state"]): string {
+  return t(STATE_LABELS[state]);
+}
+
+const languageSelect = document.querySelector<HTMLSelectElement>("#language")!;
+languageSelect.value = currentLang;
+languageSelect.addEventListener("change", () => {
+  setLanguage(languageSelect.value === "en" ? "en" : "zh");
+  renderJobs();
+  renderHistoryEntries();
+});
+applyLanguage();
+
+let currentFilter: Filter = "all";
+let currentJobs: JobSnapshot[] = [];
+
+function matchesFilter(job: JobSnapshot, filter: Filter): boolean {
+  switch (filter) {
+    case "active":
+      return job.state === "queued" || job.state === "running";
+    case "done":
+      return job.state === "completed";
+    case "failed":
+      return job.state === "failed" || job.state === "cancelled";
+    default:
+      return true;
+  }
+}
+
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const url = urlInput.value.trim();
+  if (!url) {
+    return;
+  }
+  formMessage.textContent = "加入中…";
+  try {
+    const id = await invoke<string>("enqueue_download", {
+      url,
+      quality: qualitySelect.value,
+      workers: Number(workersInput.value) || 4,
+      name: nameInput.value.trim() || null,
+    });
+    formMessage.textContent = `已加入 ${id}`;
+    urlInput.value = "";
+    nameInput.value = "";
+    await refresh();
+  } catch (error) {
+    formMessage.textContent = String(error);
+  }
+});
+
+filters.addEventListener("click", (event) => {
+  const target = event.target as HTMLElement | null;
+  const chip = target?.closest<HTMLButtonElement>(".chip");
+  if (!chip) {
+    return;
+  }
+  currentFilter = (chip.dataset.filter as Filter | undefined) ?? "all";
+  for (const element of filters.querySelectorAll(".chip")) {
+    element.classList.toggle("active", element === chip);
+  }
+  renderJobs();
+});
+
+async function cancel(jobId: string): Promise<void> {
+  await invoke<boolean>("cancel_job", { jobId });
+  await refresh();
+}
+
+async function fetchSubtitle(): Promise<void> {
+  const query = subtitleQuery.value.trim();
+  if (!query) {
+    subtitleMessage.textContent = "請先輸入番號或標題";
+    return;
+  }
+  subtitleButton.disabled = true;
+  subtitleMessage.textContent = "搜尋中…";
+  try {
+    const outcome = await invoke<{
+      path: string;
+      provider: string;
+      language: string;
+      cue_count: number;
+    }>("fetch_subtitle", {
+      query,
+      language: subtitleLanguage.value || null,
+      baseName: subtitleName.value.trim() || null,
+    });
+    subtitleMessage.textContent = `${outcome.provider} · ${outcome.language} · ${outcome.cue_count} cue → ${outcome.path}`;
+  } catch (error) {
+    subtitleMessage.textContent = String(error);
+  } finally {
+    subtitleButton.disabled = false;
+  }
+}
+
+subtitleButton.addEventListener("click", () => void fetchSubtitle());
+
+function renderJob(job: JobSnapshot): HTMLElement {
+  const card = document.createElement("article");
+  card.className = `job ${job.state}`;
+
+  const head = document.createElement("div");
+  head.className = "job-head";
+
+  const title = document.createElement("div");
+  title.className = "job-title";
+  const id = document.createElement("strong");
+  id.textContent = job.id;
+  const state = document.createElement("span");
+  state.className = "state";
+  state.textContent = stateLabel(job.state);
+  title.append(id, state);
+
+  if (job.state === "queued" || job.state === "running") {
+    const button = document.createElement("button");
+    button.className = "ghost";
+    button.textContent = "取消";
+    button.addEventListener("click", () => void cancel(job.id));
+    head.append(title, button);
+  } else {
+    head.append(title);
+  }
+
+  const url = document.createElement("p");
+  url.className = "url";
+  url.textContent = job.url;
+
+  const track = document.createElement("div");
+  track.className = "track";
+  const fill = document.createElement("div");
+  fill.className = "fill";
+  const percent = job.total > 0 ? Math.min(100, Math.round((job.completed / job.total) * 100)) : 0;
+  fill.style.width = `${percent}%`;
+  track.append(fill);
+
+  const meta = document.createElement("p");
+  meta.className = "meta";
+  const parts = [
+    job.total > 0 ? `${job.completed}/${job.total} 分段` : "準備中",
+    `${(job.bytes / 1024 / 1024).toFixed(1)} MB`,
+  ];
+  if (job.output) {
+    parts.push(job.output);
+  }
+  if (job.error) {
+    parts.push(job.error);
+  }
+  meta.textContent = parts.join(" · ");
+
+  card.append(head, url, track, meta);
+  return card;
+}
+
+function renderJobs(): void {
+  const visible = currentJobs.filter((job) => matchesFilter(job, currentFilter));
+  if (visible.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "empty";
+    empty.textContent =
+      currentJobs.length === 0 ? "目前沒有工作。" : "這個篩選沒有工作。";
+    jobsContainer.replaceChildren(empty);
+    return;
+  }
+  jobsContainer.replaceChildren(...visible.map(renderJob));
+}
+
+function renderSummary(): void {
+  const active = currentJobs.filter((job) => matchesFilter(job, "active")).length;
+  const done = currentJobs.filter((job) => job.state === "completed").length;
+  const failed = currentJobs.filter((job) => matchesFilter(job, "failed")).length;
+  const parts = [];
+  if (active > 0) {
+    parts.push(`${active} 進行中`);
+  }
+  if (done > 0) {
+    parts.push(`${done} 完成`);
+  }
+  if (failed > 0) {
+    parts.push(`${failed} 失敗`);
+  }
+  jobCount.textContent = parts.join(" · ");
+}
+
+async function refresh(): Promise<void> {
+  try {
+    currentJobs = await invoke<JobSnapshot[]>("list_jobs");
+    renderSummary();
+    renderJobs();
+  } catch (error) {
+    formMessage.textContent = String(error);
+  }
+}
+
+async function loadSettings(): Promise<void> {
+  try {
+    applySettings(await invoke<SettingsView>("get_settings"));
+  } catch (error) {
+    outputRoot.textContent = String(error);
+  }
+}
+
+function applySettings(settings: SettingsView): void {
+  outputRoot.textContent = settings.output_root;
+  workersInput.value = String(settings.workers);
+  qualitySelect.value = settings.quality;
+  settingsOutput.value = settings.output_root;
+  settingsWorkers.value = String(settings.workers);
+  settingsQuality.value = settings.quality;
+  settingsProxy.value = settings.proxy ?? "";
+  updateEndpoint.value = settings.update_endpoint ?? "";
+  renderCfOverrides(settings.cf_overrides);
+}
+
+// 憑證只顯示長度／前綴，不顯示完整值。
+function maskSecret(value: string): string {
+  if (!value) {
+    return "（空）";
+  }
+  if (value.length <= 12) {
+    return `（已設定，${value.length} 字元）`;
+  }
+  return `${value.slice(0, 6)}…（${value.length} 字元）`;
+}
+
+function renderCfOverrides(overrides: CfOverride[]): void {
+  if (overrides.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "empty";
+    empty.textContent = "沒有 clearance 設定。";
+    cfList.replaceChildren(empty);
+    return;
+  }
+  cfList.replaceChildren(
+    ...overrides.map((override) => {
+      const card = document.createElement("article");
+      card.className = "job";
+      const head = document.createElement("div");
+      head.className = "job-head";
+      const title = document.createElement("div");
+      title.className = "job-title";
+      const host = document.createElement("strong");
+      host.textContent = override.host;
+      title.append(host);
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "ghost";
+      remove.textContent = "移除";
+      remove.addEventListener("click", async () => {
+        applySettings(await invoke<SettingsView>("remove_cf_override", { host: override.host }));
+      });
+      head.append(title, remove);
+      const meta = document.createElement("p");
+      meta.className = "meta";
+      meta.textContent = [
+        `Cookie: ${maskSecret(override.cookie)}`,
+        override.user_agent ? `UA: ${override.user_agent}` : "UA: 未指定",
+      ].join(" · ");
+      card.append(head, meta);
+      return card;
+    }),
+  );
+}
+
+settingsSave.addEventListener("click", async () => {
+  settingsMessage.textContent = "儲存中…";
+  try {
+    const settings = await invoke<SettingsView>("save_settings", {
+      settings: {
+        output_root: settingsOutput.value,
+        workers: Number(settingsWorkers.value) || 4,
+        quality: settingsQuality.value,
+        proxy: settingsProxy.value,
+      },
+    });
+    applySettings(settings);
+    settingsMessage.textContent = "已儲存";
+  } catch (error) {
+    settingsMessage.textContent = String(error);
+  }
+});
+
+cfAdd.addEventListener("click", async () => {
+  try {
+    applySettings(
+      await invoke<SettingsView>("set_cf_override", {
+        host: cfHost.value,
+        cookie: cfCookie.value,
+        userAgent: cfUserAgent.value.trim() || null,
+      }),
+    );
+    cfCookie.value = "";
+    cfUserAgent.value = "";
+  } catch (error) {
+    settingsMessage.textContent = String(error);
+  }
+});
+
+// 在獨立視窗通過 Cloudflare 驗證，再把 WebView 的 cookie 擷取回來。
+cfOpen.addEventListener("click", async () => {
+  const host = cfHost.value.trim();
+  if (!host) {
+    settingsMessage.textContent = "請先輸入 Host";
+    return;
+  }
+  try {
+    await invoke("open_login_window", { url: `https://${host}/` });
+    settingsMessage.textContent = "在開啟的視窗完成驗證後，按「擷取 Cookie」";
+  } catch (error) {
+    settingsMessage.textContent = String(error);
+  }
+});
+
+cfCapture.addEventListener("click", async () => {
+  try {
+    applySettings(
+      await invoke<SettingsView>("capture_login_cookies", { host: cfHost.value }),
+    );
+    settingsMessage.textContent = "已擷取並套用";
+  } catch (error) {
+    settingsMessage.textContent = String(error);
+  }
+});
+
+void loadSettings();
+void refresh();
+window.setInterval(() => {
+  void refresh();
+  // 新產生的節點是中文，套用目前語言。
+  applyLanguage();
+}, 1000);
+
+// ── 下載歷史 ───────────────────────────────────────────────────
+
+interface HistoryEntry {
+  id: string;
+  url: string;
+  state: string;
+  output: string | null;
+  bytes: number;
+  segments: number;
+  finished_at: number;
+}
+
+const HISTORY_LABELS: Record<string, string> = {
+  completed: "完成",
+  failed: "失敗",
+  cancelled: "已取消",
+};
+
+function renderHistoryEntry(entry: HistoryEntry): HTMLElement {
+  const card = document.createElement("article");
+  card.className = `job ${entry.state}`;
+
+  const head = document.createElement("div");
+  head.className = "job-head";
+  const title = document.createElement("div");
+  title.className = "job-title";
+  const id = document.createElement("strong");
+  id.textContent = entry.id;
+  const state = document.createElement("span");
+  state.className = "state";
+  state.textContent = HISTORY_LABELS[entry.state] ?? entry.state;
+  title.append(id, state);
+  head.append(title);
+
+  const url = document.createElement("p");
+  url.className = "url";
+  url.textContent = entry.url;
+
+  const meta = document.createElement("p");
+  meta.className = "meta";
+  const parts = [
+    new Date(entry.finished_at * 1000).toLocaleString(),
+    `${(entry.bytes / 1024 / 1024).toFixed(1)} MB`,
+    `${entry.segments} 分段`,
+  ];
+  if (entry.output) {
+    parts.push(entry.output);
+  }
+  meta.textContent = parts.join(" · ");
+
+  card.append(head, url, meta);
+  return card;
+}
+
+let historyEntries: HistoryEntry[] = [];
+
+function renderHistoryEntries(): void {
+  if (historyEntries.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "empty";
+    empty.textContent = "還沒有紀錄。";
+    historyContainer.replaceChildren(empty);
+    return;
+  }
+  historyContainer.replaceChildren(
+    ...historyEntries.slice(0, 50).map(renderHistoryEntry),
+  );
+}
+
+async function refreshHistory(): Promise<void> {
+  try {
+    historyEntries = await invoke<HistoryEntry[]>("list_history");
+    renderHistoryEntries();
+  } catch (error) {
+    subtitleMessage.textContent = String(error);
+  }
+}
+
+clearHistoryButton.addEventListener("click", async () => {
+  try {
+    await invoke("clear_history");
+    await refreshHistory();
+  } catch (error) {
+    subtitleMessage.textContent = String(error);
+  }
+});
+
+void refreshHistory();
+window.setInterval(() => void refreshHistory(), 5000);
+
+// ── 瀏覽列表 ──────────────────────────────────────────────────
+
+interface ListingItem {
+  url: string;
+  title: string;
+  cover: string | null;
+  duration: string | null;
+  date: string | null;
+}
+
+function renderListingItem(item: ListingItem): HTMLElement {
+  const card = document.createElement("article");
+  card.className = "video-card";
+
+  if (item.cover) {
+    const image = document.createElement("img");
+    image.loading = "lazy";
+    image.src = item.cover;
+    image.alt = item.title;
+    card.append(image);
+  } else {
+    const placeholder = document.createElement("div");
+    placeholder.className = "cover-placeholder";
+    placeholder.textContent = "無封面";
+    card.append(placeholder);
+  }
+
+  const body = document.createElement("div");
+  body.className = "video-body";
+  const title = document.createElement("p");
+  title.className = "video-title";
+  title.textContent = item.title;
+  title.title = item.title;
+  const meta = document.createElement("p");
+  meta.className = "meta";
+  meta.textContent = [item.duration, item.date].filter(Boolean).join(" · ");
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "ghost";
+  button.textContent = "下載";
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    try {
+      const id = await invoke<string>("enqueue_download", {
+        url: item.url,
+        quality: qualitySelect.value,
+        workers: Number(workersInput.value) || 4,
+        name: null,
+      });
+      button.textContent = id;
+      await refresh();
+    } catch (error) {
+      button.textContent = String(error);
+      button.disabled = false;
+    }
+  });
+
+  const bookmark = document.createElement("button");
+  bookmark.type = "button";
+  bookmark.className = "ghost";
+  bookmark.textContent = "書籤";
+  bookmark.addEventListener("click", async () => {
+    try {
+      const added = await invoke<boolean>("add_bookmark", {
+        url: item.url,
+        title: item.title,
+        cover: item.cover,
+      });
+      bookmark.textContent = added ? "已加入" : "已在書籤";
+      bookmark.disabled = true;
+      await refreshBookmarks();
+    } catch (error) {
+      bookmark.textContent = String(error);
+    }
+  });
+
+  const actions = document.createElement("div");
+  actions.className = "job-actions";
+  actions.append(button, bookmark);
+
+  body.append(title, meta, actions);
+  card.append(body);
+  return card;
+}
+
+async function browseAt(url: string): Promise<void> {
+  browseButton.disabled = true;
+  browseMessage.textContent = "載入中…";
+  try {
+    const items = await invoke<ListingItem[]>("browse_page", { url });
+    browseMessage.textContent = `找到 ${items.length} 部影片`;
+    browseResults.replaceChildren(...items.map(renderListingItem));
+  } catch (error) {
+    browseMessage.textContent = String(error);
+  } finally {
+    browseButton.disabled = false;
+  }
+}
+
+async function browse(): Promise<void> {
+  const query = browseUrl.value.trim();
+  let url = browseSection.value;
+  if (query) {
+    if (!searchTemplate) {
+      browseMessage.textContent = `${selectedSite} 沒有搜尋功能`;
+      return;
+    }
+    url = searchTemplate.replace("{query}", encodeURIComponent(query));
+  }
+  if (!url) {
+    browseMessage.textContent = "請選擇分類或輸入關鍵字";
+    return;
+  }
+  await browseAt(url);
+}
+
+browseButton.addEventListener("click", () => void browse());
+
+// ── 監控 ──────────────────────────────────────────────────────
+
+interface WatchTarget {
+  id: string;
+  listing_url: string;
+  interval_minutes: number;
+  quality: string;
+  enabled: boolean;
+  last_checked: number;
+  last_error: string | null;
+}
+
+function renderWatchTarget(target: WatchTarget): HTMLElement {
+  const card = document.createElement("article");
+  card.className = `job ${target.enabled ? "running" : "cancelled"}`;
+
+  const head = document.createElement("div");
+  head.className = "job-head";
+  const title = document.createElement("div");
+  title.className = "job-title";
+  const id = document.createElement("strong");
+  id.textContent = target.id;
+  const state = document.createElement("span");
+  state.className = "state";
+  state.textContent = target.enabled ? "監控中" : "已停用";
+  title.append(id, state);
+
+  const actions = document.createElement("div");
+  actions.className = "job-actions";
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "ghost";
+  toggle.textContent = target.enabled ? "停用" : "啟用";
+  toggle.addEventListener("click", async () => {
+    await invoke("set_watch_enabled", { id: target.id, enabled: !target.enabled });
+    await refreshWatchTargets();
+  });
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.className = "ghost";
+  remove.textContent = "移除";
+  remove.addEventListener("click", async () => {
+    await invoke("remove_watch_target", { id: target.id });
+    await refreshWatchTargets();
+  });
+  actions.append(toggle, remove);
+  head.append(title, actions);
+
+  const url = document.createElement("p");
+  url.className = "url";
+  url.textContent = target.listing_url;
+
+  const meta = document.createElement("p");
+  meta.className = "meta";
+  const parts = [
+    `每 ${target.interval_minutes} 分鐘`,
+    target.last_checked > 0
+      ? `上次檢查 ${new Date(target.last_checked * 1000).toLocaleString()}`
+      : "尚未檢查",
+  ];
+  if (target.last_error) {
+    parts.push(target.last_error);
+  }
+  meta.textContent = parts.join(" · ");
+
+  card.append(head, url, meta);
+  return card;
+}
+
+async function refreshWatchTargets(): Promise<void> {
+  try {
+    const targets = await invoke<WatchTarget[]>("list_watch_targets");
+    if (targets.length === 0) {
+      const empty = document.createElement("p");
+      empty.className = "empty";
+      empty.textContent = "還沒有監控目標。";
+      watchTargets.replaceChildren(empty);
+      return;
+    }
+    watchTargets.replaceChildren(...targets.map(renderWatchTarget));
+  } catch (error) {
+    watchMessage.textContent = String(error);
+  }
+}
+
+watchAdd.addEventListener("click", async () => {
+  const url = watchUrl.value.trim();
+  if (!url) {
+    watchMessage.textContent = "請輸入列表頁網址";
+    return;
+  }
+  try {
+    await invoke("add_watch_target", {
+      url,
+      intervalMinutes: Number(watchInterval.value) || 60,
+      quality: watchQuality.value,
+    });
+    watchUrl.value = "";
+    watchMessage.textContent = "已加入";
+    await refreshWatchTargets();
+  } catch (error) {
+    watchMessage.textContent = String(error);
+  }
+});
+
+watchCheck.addEventListener("click", async () => {
+  watchCheck.disabled = true;
+  watchMessage.textContent = "檢查中…";
+  try {
+    const report = await invoke<{
+      checked: number;
+      new_videos: number;
+      enqueued: string[];
+      errors: string[];
+    } | null>("check_watch_now");
+    if (report === null) {
+      watchMessage.textContent = "已有掃描進行中";
+    } else {
+      watchMessage.textContent = `檢查 ${report.checked} 個目標，新增 ${report.new_videos} 部，排入 ${report.enqueued.length} 個工作${report.errors.length > 0 ? `，${report.errors.length} 個錯誤` : ""}`;
+    }
+    await refreshWatchTargets();
+    await refresh();
+  } catch (error) {
+    watchMessage.textContent = String(error);
+  } finally {
+    watchCheck.disabled = false;
+  }
+});
+
+void refreshWatchTargets();
+window.setInterval(() => void refreshWatchTargets(), 10000);
+
+// ── 導覽與狀態列 ──────────────────────────────────────────────
+
+const statusText = document.querySelector<HTMLElement>("#status-text")!;
+const tabs = document.querySelectorAll<HTMLButtonElement>("[data-tab]");
+const panels = document.querySelectorAll<HTMLElement>("[data-panel]");
+
+for (const tab of tabs) {
+  tab.addEventListener("click", () => {
+    for (const other of tabs) {
+      other.classList.toggle("active", other === tab);
+    }
+    for (const panel of panels) {
+      panel.classList.toggle("active", panel.dataset.panel === tab.dataset.tab);
+    }
+  });
+}
+
+const sitePills = document.querySelectorAll<HTMLButtonElement>("[data-site]");
+let selectedSite = "JableTV";
+let searchTemplate: string | null = null;
+
+interface SiteCatalog {
+  sections: { label: string; url: string }[];
+  search_template: string | null;
+}
+
+async function selectSite(site: string): Promise<void> {
+  selectedSite = site;
+  for (const other of sitePills) {
+    other.classList.toggle("active", other.dataset.site === site);
+  }
+  try {
+    const catalog = await invoke<SiteCatalog>("site_catalog", { site });
+    searchTemplate = catalog.search_template;
+    browseSection.replaceChildren(
+      ...catalog.sections.map((section) => {
+        const option = document.createElement("option");
+        option.value = section.url;
+        option.textContent = section.label;
+        return option;
+      }),
+    );
+    const groups = await invoke<TagGroup[]>("site_tags", { site });
+    tagSidebar.replaceChildren(...groups.map(renderTagGroup));
+  } catch (error) {
+    browseMessage.textContent = String(error);
+  }
+}
+
+interface TagGroup {
+  title: string;
+  tags: { label: string; url: string }[];
+}
+
+const tagSidebar = document.querySelector<HTMLElement>("#tag-sidebar")!;
+
+function renderTagGroup(group: TagGroup): HTMLElement {
+  const container = document.createElement("div");
+  container.className = "tag-group";
+  const heading = document.createElement("h3");
+  heading.textContent = group.title;
+  const list = document.createElement("div");
+  list.className = "tag-list";
+  for (const tag of group.tags) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "tag";
+    button.textContent = tag.label;
+    button.addEventListener("click", () => void browseAt(tag.url));
+    list.append(button);
+  }
+  container.append(heading, list);
+  return container;
+}
+
+for (const pill of sitePills) {
+  pill.addEventListener("click", () => void selectSite(pill.dataset.site ?? "JableTV"));
+}
+
+void selectSite("JableTV");
+
+// 狀態列鏡射各區塊的最新訊息，不需要在每個流程手動更新。
+for (const id of ["browse-message", "subtitle-message", "form-message", "watch-message", "settings-message"]) {
+  const element = document.getElementById(id);
+  if (!element) {
+    continue;
+  }
+  new MutationObserver(() => {
+    const text = element.textContent?.trim();
+    if (text) {
+      statusText.textContent = text;
+    }
+  }).observe(element, { childList: true, characterData: true, subtree: true });
+}
+
+// ── 串流預覽 ─────────────────────────────────────────────────
+
+const previewButton = document.querySelector<HTMLButtonElement>("#preview-button")!;
+const previewPlayer = document.querySelector<HTMLVideoElement>("#preview-player")!;
+let previewHls: Hls | null = null;
+
+previewButton.addEventListener("click", async () => {
+  const url = urlInput.value.trim();
+  if (!url) {
+    formMessage.textContent = "請先輸入網址";
+    return;
+  }
+  previewButton.disabled = true;
+  formMessage.textContent = "解析中…";
+  try {
+    const preview = await invoke<{ url: string; kind: string }>("preview_url", { url });
+    previewPlayer.classList.add("active");
+    if (previewHls) {
+      previewHls.destroy();
+      previewHls = null;
+    }
+    if (preview.kind === "hls") {
+      const { default: HlsPlayer } = await import("hls.js");
+      if (HlsPlayer.isSupported()) {
+        previewHls = new HlsPlayer();
+        previewHls.loadSource(preview.url);
+        previewHls.attachMedia(previewPlayer);
+      } else {
+        previewPlayer.src = preview.url;
+      }
+    } else {
+      previewPlayer.src = preview.url;
+    }    formMessage.textContent = "預覽已載入";
+    await previewPlayer.play().catch(() => undefined);
+  } catch (error) {
+    formMessage.textContent = String(error);
+  } finally {
+    previewButton.disabled = false;
+  }
+});
+
+// ── 影片資訊 ─────────────────────────────────────────────────
+
+interface MetadataView {
+  code: string | null;
+  title: string | null;
+  cover: string | null;
+  actresses: string[];
+  actress_urls: string[];
+  studio: string | null;
+  director: string | null;
+  release_date: string | null;
+  series: string | null;
+  tags: string[];
+  duration: string | null;
+}
+
+const metadataButton = document.querySelector<HTMLButtonElement>("#metadata-button")!;
+const metadataPanel = document.querySelector<HTMLElement>("#metadata-panel")!;
+
+function renderMetadata(metadata: MetadataView): void {
+  const rows: [string, string][] = [];
+  if (metadata.code) rows.push(["番號", metadata.code]);
+  if (metadata.title) rows.push(["標題", metadata.title]);
+  if (metadata.actresses.length > 0) rows.push(["女優", metadata.actresses.join("、")]);
+  if (metadata.studio) rows.push(["片商", metadata.studio]);
+  if (metadata.director) rows.push(["導演", metadata.director]);
+  if (metadata.release_date) rows.push(["發行", metadata.release_date]);
+  if (metadata.series) rows.push(["系列", metadata.series]);
+  if (metadata.duration) rows.push(["片長", metadata.duration]);
+  if (metadata.tags.length > 0) rows.push(["標籤", metadata.tags.join("、")]);
+
+  metadataPanel.replaceChildren(
+    ...rows.map(([label, value]) => {
+      const row = document.createElement("p");
+      row.className = "meta-row";
+      const name = document.createElement("span");
+      name.className = "meta-label";
+      name.textContent = label;
+      const text = document.createElement("span");
+      text.textContent = value;
+      row.append(name, text);
+      return row;
+    }),
+  );
+  metadataPanel.classList.toggle("active", rows.length > 0);
+}
+
+metadataButton.addEventListener("click", async () => {
+  const url = urlInput.value.trim();
+  if (!url) {
+    formMessage.textContent = "請先輸入網址";
+    return;
+  }
+  metadataButton.disabled = true;
+  formMessage.textContent = "取得資訊中…";
+  try {
+    renderMetadata(await invoke<MetadataView>("video_metadata", { url }));
+    formMessage.textContent = "資訊已取得";
+  } catch (error) {
+    formMessage.textContent = String(error);
+  } finally {
+    metadataButton.disabled = false;
+  }
+});
+
+// ── 書籤 ─────────────────────────────────────────────────────
+
+interface Bookmark {
+  url: string;
+  title: string;
+  cover: string | null;
+  added_at: number;
+}
+
+const bookmarksContainer = document.querySelector<HTMLElement>("#bookmarks")!;
+const bookmarkCount = document.querySelector<HTMLElement>("#bookmark-count")!;
+
+function renderBookmark(item: Bookmark): HTMLElement {
+  const card = document.createElement("article");
+  card.className = "job";
+
+  const head = document.createElement("div");
+  head.className = "job-head";
+  const title = document.createElement("div");
+  title.className = "job-title";
+  const strong = document.createElement("strong");
+  strong.textContent = item.title;
+  title.append(strong);
+
+  const actions = document.createElement("div");
+  actions.className = "job-actions";
+
+  const download = document.createElement("button");
+  download.type = "button";
+  download.className = "ghost";
+  download.textContent = "下載";
+  download.addEventListener("click", async () => {
+    download.disabled = true;
+    try {
+      const id = await invoke<string>("enqueue_download", {
+        url: item.url,
+        quality: qualitySelect.value,
+        workers: Number(workersInput.value) || 4,
+        name: null,
+      });
+      download.textContent = id;
+      await refresh();
+    } catch (error) {
+      download.textContent = String(error);
+      download.disabled = false;
+    }
+  });
+
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.className = "ghost";
+  remove.textContent = "移除";
+  remove.addEventListener("click", async () => {
+    await invoke<boolean>("remove_bookmark", { url: item.url });
+    await refreshBookmarks();
+  });
+
+  actions.append(download, remove);
+  head.append(title, actions);
+
+  const url = document.createElement("p");
+  url.className = "url";
+  url.textContent = item.url;
+
+  card.append(head, url);
+  return card;
+}
+
+async function refreshBookmarks(): Promise<void> {
+  try {
+    const items = await invoke<Bookmark[]>("list_bookmarks");
+    bookmarkCount.textContent = items.length > 0 ? `${items.length} 筆` : "";
+    if (items.length === 0) {
+      const empty = document.createElement("p");
+      empty.className = "empty";
+      empty.textContent = "還沒有書籤。";
+      bookmarksContainer.replaceChildren(empty);
+      return;
+    }
+    bookmarksContainer.replaceChildren(...items.map(renderBookmark));
+  } catch (error) {
+    formMessage.textContent = String(error);
+  }
+}
+
+void refreshBookmarks();
+
+// ── 自動更新 ─────────────────────────────────────────────────
+
+const updateEndpoint = document.querySelector<HTMLInputElement>("#update-endpoint")!;
+const updateSaveEndpoint = document.querySelector<HTMLButtonElement>("#update-save-endpoint")!;
+const updateCheck = document.querySelector<HTMLButtonElement>("#update-check")!;
+const updateInstall = document.querySelector<HTMLButtonElement>("#update-install")!;
+const updateMessage = document.querySelector<HTMLElement>("#update-message")!;
+
+updateSaveEndpoint.addEventListener("click", async () => {
+  try {
+    applySettings(
+      await invoke<SettingsView>("set_update_endpoint", {
+        endpoint: updateEndpoint.value,
+      }),
+    );
+    updateMessage.textContent = "已儲存";
+  } catch (error) {
+    updateMessage.textContent = String(error);
+  }
+});
+
+updateCheck.addEventListener("click", async () => {
+  updateMessage.textContent = "檢查中…";
+  updateInstall.disabled = true;
+  try {
+    const update = await invoke<{
+      version: string;
+      current_version: string;
+      notes: string | null;
+    } | null>("check_update");
+    if (update) {
+      updateInstall.disabled = false;
+      updateMessage.textContent = `有新版本 ${update.version}（目前 ${update.current_version}）`;
+    } else {
+      updateMessage.textContent = "已是最新版本";
+    }
+  } catch (error) {
+    updateMessage.textContent = String(error);
+  }
+});
+
+updateInstall.addEventListener("click", async () => {
+  updateInstall.disabled = true;
+  updateMessage.textContent = "下載並安裝中…";
+  try {
+    await invoke("install_update");
+  } catch (error) {
+    updateMessage.textContent = String(error);
+    updateInstall.disabled = false;
+  }
+});

@@ -1,0 +1,12 @@
+[package]
+name = "javdl-config"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "應用程式設定：版本化 JSON 與原子寫入"
+
+[dependencies]
+dirs = "7"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

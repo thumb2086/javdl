@@ -1,0 +1,16 @@
+[package]
+name = "javdl-http"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "共用 HTTP client 與 TLS 指紋模擬"
+
+[dependencies]
+futures-util = "0.3"
+url = "2"
+wreq = { version = "0.16.5", features = ["cookies", "socks", "stream"] }
+wreq-util = "0.2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

@@ -1,0 +1,735 @@
+//! Tauri 後端：把 UI 的請求接到 `javdl-service`。
+
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use javdl_config::AppConfig;
+use javdl_core::identity::Site;
+use javdl_hls::ResolutionPreference;
+use javdl_http::{ClientOptions, HttpClient};
+use javdl_service::download::DownloadRequest;
+use javdl_service::jobs::{JobManager, JobSnapshot};
+use tauri::{Manager, State};
+use url::Url;
+
+struct AppState {
+    jobs: JobManager,
+    config: Mutex<AppConfig>,
+    watcher: javdl_service::watcher::Watcher,
+    preview: javdl_preview::PreviewServer,
+    bookmarks: javdl_service::bookmarks::Bookmarks,
+}
+
+fn lock(config: &Mutex<AppConfig>) -> std::sync::MutexGuard<'_, AppConfig> {
+    config
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+#[derive(serde::Serialize)]
+struct CfOverrideView {
+    host: String,
+    cookie: String,
+    user_agent: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+struct SettingsView {
+    output_root: String,
+    workers: usize,
+    quality: String,
+    proxy: Option<String>,
+    update_endpoint: Option<String>,
+    cf_overrides: Vec<CfOverrideView>,
+}
+
+fn settings_view(config: &AppConfig) -> SettingsView {
+    SettingsView {
+        output_root: config.output_root.display().to_string(),
+        workers: config.workers,
+        quality: config.quality.clone(),
+        proxy: config.proxy.clone(),
+        update_endpoint: config.update_endpoint.clone(),
+        cf_overrides: config
+            .cf_overrides
+            .iter()
+            .map(|(host, override_)| CfOverrideView {
+                host: host.clone(),
+                cookie: override_.cookie.clone(),
+                user_agent: override_.user_agent.clone(),
+            })
+            .collect(),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct SettingsUpdate {
+    output_root: String,
+    workers: usize,
+    quality: String,
+    proxy: String,
+}
+
+#[tauri::command]
+fn save_settings(
+    state: State<'_, AppState>,
+    settings: SettingsUpdate,
+) -> Result<SettingsView, String> {
+    let mut config = lock(&state.config);
+    if !settings.output_root.trim().is_empty() {
+        config.output_root = PathBuf::from(settings.output_root.trim());
+    }
+    config.workers = settings.workers;
+    config.quality = settings.quality;
+    let proxy = settings.proxy.trim();
+    config.proxy = if proxy.is_empty() {
+        None
+    } else {
+        Some(proxy.to_owned())
+    };
+    *config = config.clone().normalized();
+    config
+        .save(&javdl_config::config_path())
+        .map_err(|error| error.to_string())?;
+    Ok(settings_view(&config))
+}
+
+#[tauri::command]
+fn set_cf_override(
+    state: State<'_, AppState>,
+    host: String,
+    cookie: String,
+    user_agent: Option<String>,
+) -> Result<SettingsView, String> {
+    let host = host.trim().to_lowercase();
+    if host.is_empty() {
+        return Err("host 不可為空".to_owned());
+    }
+    let mut config = lock(&state.config);
+    config.cf_overrides.insert(
+        host,
+        javdl_config::CfOverride {
+            cookie,
+            user_agent: user_agent.filter(|value| !value.trim().is_empty()),
+        },
+    );
+    config
+        .save(&javdl_config::config_path())
+        .map_err(|error| error.to_string())?;
+    Ok(settings_view(&config))
+}
+
+#[tauri::command]
+fn remove_cf_override(state: State<'_, AppState>, host: String) -> Result<SettingsView, String> {
+    let mut config = lock(&state.config);
+    config.cf_overrides.remove(&host.to_lowercase());
+    config
+        .save(&javdl_config::config_path())
+        .map_err(|error| error.to_string())?;
+    Ok(settings_view(&config))
+}
+
+#[tauri::command]
+async fn enqueue_download(
+    state: State<'_, AppState>,
+    url: String,
+    quality: Option<String>,
+    workers: Option<usize>,
+    name: Option<String>,
+) -> Result<String, String> {
+    let url = Url::parse(&url).map_err(|error| format!("網址無效: {error}"))?;
+    let (default_workers, default_quality) = {
+        let config = lock(&state.config);
+        (config.workers, config.quality.clone())
+    };
+    let request = DownloadRequest {
+        url,
+        output: PathBuf::new(),
+        name,
+        workers: workers.unwrap_or(default_workers).clamp(1, 16),
+        quality: ResolutionPreference::parse(&quality.unwrap_or(default_quality)),
+    };
+    Ok(state.jobs.enqueue(request))
+}
+
+#[tauri::command]
+fn list_jobs(state: State<'_, AppState>) -> Vec<JobSnapshot> {
+    state.jobs.list()
+}
+
+#[tauri::command]
+fn cancel_job(state: State<'_, AppState>, job_id: String) -> bool {
+    state.jobs.cancel(&job_id)
+}
+
+#[tauri::command]
+fn get_settings(state: State<'_, AppState>) -> SettingsView {
+    settings_view(&lock(&state.config))
+}
+
+#[derive(serde::Serialize)]
+struct SubtitleOutcomeView {
+    path: String,
+    provider: String,
+    language: String,
+    cue_count: usize,
+}
+
+#[tauri::command]
+async fn fetch_subtitle(
+    state: State<'_, AppState>,
+    query: String,
+    language: Option<String>,
+    base_name: Option<String>,
+) -> Result<SubtitleOutcomeView, String> {
+    use javdl_subtitle::engine::{OnlineRequest, fetch_online};
+
+    let sanitized = javdl_core::filename::sanitize_filename(&query);
+    let base_name = base_name.unwrap_or_else(|| {
+        if sanitized.is_empty() {
+            "subtitle".to_owned()
+        } else {
+            sanitized
+        }
+    });
+    let request = OnlineRequest {
+        query,
+        language,
+        output_dir: state.jobs.output_root().to_path_buf(),
+        base_name,
+    };
+    let outcome = fetch_online(state.jobs.client(), &request)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(SubtitleOutcomeView {
+        path: outcome.path.to_string_lossy().into_owned(),
+        provider: outcome.provider,
+        language: outcome.language,
+        cue_count: outcome.cue_count,
+    })
+}
+
+#[tauri::command]
+fn clear_history(state: State<'_, AppState>) -> Result<(), String> {
+    state
+        .jobs
+        .clear_history()
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn list_history(state: State<'_, AppState>) -> Vec<javdl_service::history::HistoryEntry> {
+    let mut entries = state.jobs.history();
+    entries.reverse();
+    entries
+}
+
+#[tauri::command]
+async fn browse_page(state: State<'_, AppState>, url: String) -> Result<Vec<ListingView>, String> {
+    let parsed = Url::parse(&url).map_err(|error| format!("網址無效: {error}"))?;
+    let result = javdl_service::browse::browse(state.jobs.client(), &parsed)
+        .await
+        .map_err(|error| format!("{error:#}"))?;
+    // 封面圖常被 hotlink 保護：改走本機代理，並帶上列表頁的 Referer。
+    let token = state
+        .preview
+        .register(result.headers.clone())
+        .map_err(str::to_owned)?;
+    Ok(result
+        .items
+        .into_iter()
+        .map(|item| ListingView {
+            url: item.url.to_string(),
+            title: item.title,
+            cover: item
+                .cover
+                .map(|cover| state.preview.proxy_url(&token, &cover)),
+            duration: item.duration,
+            date: item.date,
+        })
+        .collect())
+}
+
+#[derive(serde::Serialize)]
+struct CatalogSectionView {
+    label: String,
+    url: String,
+}
+
+#[derive(serde::Serialize)]
+struct CatalogView {
+    sections: Vec<CatalogSectionView>,
+    search_template: Option<String>,
+}
+
+fn site_from_name(name: &str) -> Option<Site> {
+    Some(match name {
+        "JableTV" => Site::JableTv,
+        "MissAV" => Site::MissAv,
+        "SupJav" => Site::SupJav,
+        "Hanime1" => Site::Hanime1,
+        "Huangguo" => Site::Huangguo,
+        "HanimeTV" => Site::HanimeTv,
+        "TnaFlix" => Site::TnaFlix,
+        "91Porn" => Site::Porn91,
+        "JavDB" => Site::JavDb,
+        _ => return None,
+    })
+}
+
+#[tauri::command]
+fn site_catalog(site: String) -> CatalogView {
+    let Some(site) = site_from_name(&site) else {
+        return CatalogView {
+            sections: Vec::new(),
+            search_template: None,
+        };
+    };
+    CatalogView {
+        sections: javdl_sites::catalog::sections(site)
+            .into_iter()
+            .map(|entry| CatalogSectionView {
+                label: entry.label,
+                url: entry.url,
+            })
+            .collect(),
+        search_template: javdl_sites::catalog::search_template(site).map(str::to_owned),
+    }
+}
+
+#[derive(serde::Serialize)]
+struct SidebarTagView {
+    label: String,
+    url: String,
+}
+
+#[derive(serde::Serialize)]
+struct SidebarGroupView {
+    title: String,
+    tags: Vec<SidebarTagView>,
+}
+
+#[tauri::command]
+fn site_tags(site: String) -> Vec<SidebarGroupView> {
+    let Some(site) = site_from_name(&site) else {
+        return Vec::new();
+    };
+    javdl_sites::catalog::sidebar(site)
+        .into_iter()
+        .map(|group| SidebarGroupView {
+            title: group.title,
+            tags: group
+                .tags
+                .into_iter()
+                .map(|tag| SidebarTagView {
+                    label: tag.label,
+                    url: tag.url,
+                })
+                .collect(),
+        })
+        .collect()
+}
+
+#[derive(serde::Serialize)]
+struct ListingView {
+    url: String,
+    title: String,
+    cover: Option<String>,
+    duration: Option<String>,
+    date: Option<String>,
+}
+
+#[tauri::command]
+fn list_watch_targets(state: State<'_, AppState>) -> Vec<javdl_service::watcher::WatchTarget> {
+    state.watcher.targets()
+}
+
+#[tauri::command]
+fn add_watch_target(
+    state: State<'_, AppState>,
+    url: String,
+    interval_minutes: u64,
+    quality: Option<String>,
+) -> Result<javdl_service::watcher::WatchTarget, String> {
+    let url = Url::parse(&url).map_err(|error| format!("網址無效: {error}"))?;
+    state
+        .watcher
+        .add_target(
+            &url,
+            interval_minutes,
+            quality.as_deref().unwrap_or("highest"),
+        )
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn remove_watch_target(state: State<'_, AppState>, id: String) -> Result<bool, String> {
+    state
+        .watcher
+        .remove_target(&id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn set_watch_enabled(
+    state: State<'_, AppState>,
+    id: String,
+    enabled: bool,
+) -> Result<bool, String> {
+    state
+        .watcher
+        .set_enabled(&id, enabled)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn check_watch_now(
+    state: State<'_, AppState>,
+) -> Result<Option<javdl_service::watcher::WatchReport>, String> {
+    Ok(state.watcher.check_once(true).await)
+}
+
+#[derive(serde::Serialize)]
+struct PreviewView {
+    url: String,
+    kind: String,
+}
+
+#[tauri::command]
+async fn preview_url(state: State<'_, AppState>, url: String) -> Result<PreviewView, String> {
+    let parsed = Url::parse(&url).map_err(|error| format!("網址無效: {error}"))?;
+    let resolved = javdl_service::download::resolve_source(state.jobs.client(), &parsed)
+        .await
+        .map_err(|error| error.to_string())?;
+    let (target, headers, kind) = match resolved.source {
+        javdl_sites::PlaybackSource::Hls { url, headers } => (url, headers, "hls"),
+        javdl_sites::PlaybackSource::DirectMp4 { url, headers } => (url, headers, "mp4"),
+        javdl_sites::PlaybackSource::Embed { server, .. } => {
+            return Err(format!("播放器入口尚未解析: {server}"));
+        }
+    };
+    let token = state
+        .preview
+        .register(headers)
+        .map_err(|error| error.to_string())?;
+    Ok(PreviewView {
+        url: state.preview.proxy_url(&token, &target),
+        kind: kind.to_owned(),
+    })
+}
+
+#[derive(serde::Serialize)]
+struct MetadataView {
+    code: Option<String>,
+    title: Option<String>,
+    cover: Option<String>,
+    actresses: Vec<String>,
+    actress_urls: Vec<String>,
+    studio: Option<String>,
+    director: Option<String>,
+    release_date: Option<String>,
+    series: Option<String>,
+    tags: Vec<String>,
+    duration: Option<String>,
+}
+
+#[tauri::command]
+async fn video_metadata(state: State<'_, AppState>, url: String) -> Result<MetadataView, String> {
+    let parsed = Url::parse(&url).map_err(|error| format!("網址無效: {error}"))?;
+    let page = state
+        .jobs
+        .client()
+        .get_bytes(&parsed, None)
+        .await
+        .map_err(|error| error.to_string())?;
+    let html = String::from_utf8_lossy(&page.bytes);
+    let metadata = javdl_metadata::fetcher::parse_detail(page.final_url.as_str(), &html)
+        .map_err(|error| error.to_string())?;
+    Ok(MetadataView {
+        code: metadata.code,
+        title: metadata.title,
+        cover: metadata.cover,
+        actresses: metadata.actresses,
+        actress_urls: metadata.actress_urls,
+        studio: metadata.studio,
+        director: metadata.director,
+        release_date: metadata.release_date,
+        series: metadata.series,
+        tags: metadata.tags,
+        duration: metadata.duration,
+    })
+}
+
+#[tauri::command]
+fn open_login_window(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    let parsed = Url::parse(&url).map_err(|error| format!("網址無效: {error}"))?;
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| "網址沒有主機".to_owned())?
+        .to_owned();
+    let label = login_label(&host);
+    if let Some(existing) = app.get_webview_window(&label) {
+        existing.set_focus().map_err(|error| error.to_string())?;
+        return Ok(());
+    }
+    tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::External(parsed))
+        .title(format!("登入 {host}"))
+        .inner_size(1100.0, 800.0)
+        // 與 HTTP client 用同一個 UA，cf_clearance 才會配對成功。
+        .user_agent(javdl_http::CHROME_UA)
+        .build()
+        .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+fn login_label(host: &str) -> String {
+    format!("login-{}", host.replace('.', "-"))
+}
+
+#[tauri::command]
+fn capture_login_cookies(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    host: String,
+) -> Result<SettingsView, String> {
+    let host = host.trim().to_lowercase();
+    if host.is_empty() {
+        return Err("host 不可為空".to_owned());
+    }
+    let window = app
+        .get_webview_window(&login_label(&host))
+        .ok_or_else(|| format!("找不到 {host} 的登入視窗，請先開啟"))?;
+    let cookies = window.cookies().map_err(|error| error.to_string())?;
+    let matching: Vec<String> = cookies
+        .iter()
+        .filter(|cookie| {
+            let domain = cookie.domain().unwrap_or("").trim_start_matches('.');
+            domain.is_empty() || domain == host || host.ends_with(domain) || domain.ends_with(&host)
+        })
+        .map(|cookie| format!("{}={}", cookie.name(), cookie.value()))
+        .collect();
+    if matching.is_empty() {
+        return Err(format!("{host} 沒有任何 cookie；請確認已通過驗證"));
+    }
+    let header = matching.join("; ");
+
+    let mut config = lock(&state.config);
+    config.cf_overrides.insert(
+        host.clone(),
+        javdl_config::CfOverride {
+            cookie: header.clone(),
+            user_agent: Some(javdl_http::CHROME_UA.to_owned()),
+        },
+    );
+    config
+        .save(&javdl_config::config_path())
+        .map_err(|error| error.to_string())?;
+    // 立即套用到執行中的 client。
+    state.jobs.client().set_override(
+        &host,
+        Some(javdl_http::CookieOverride {
+            cookie: header,
+            user_agent: Some(javdl_http::CHROME_UA.to_owned()),
+        }),
+    );
+    let view = settings_view(&config);
+    let _ = window.close();
+    Ok(view)
+}
+
+#[tauri::command]
+fn list_bookmarks(
+    state: State<'_, AppState>,
+) -> Result<Vec<javdl_service::bookmarks::Bookmark>, String> {
+    let mut items = state.bookmarks.list().map_err(|error| error.to_string())?;
+    items.reverse();
+    Ok(items)
+}
+
+#[tauri::command]
+fn add_bookmark(
+    state: State<'_, AppState>,
+    url: String,
+    title: String,
+    cover: Option<String>,
+) -> Result<bool, String> {
+    state
+        .bookmarks
+        .add(javdl_service::bookmarks::Bookmark::new(url, title, cover))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn remove_bookmark(state: State<'_, AppState>, url: String) -> Result<bool, String> {
+    state
+        .bookmarks
+        .remove(&url)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn set_update_endpoint(
+    state: State<'_, AppState>,
+    endpoint: String,
+) -> Result<SettingsView, String> {
+    let mut config = lock(&state.config);
+    let trimmed = endpoint.trim();
+    config.update_endpoint = if trimmed.is_empty() {
+        None
+    } else {
+        Url::parse(trimmed).map_err(|error| format!("更新網址無效: {error}"))?;
+        Some(trimmed.to_owned())
+    };
+    config
+        .save(&javdl_config::config_path())
+        .map_err(|error| error.to_string())?;
+    Ok(settings_view(&config))
+}
+
+// ── 自動更新 ──────────────────────────────────────────────────
+
+fn build_updater(
+    app: &tauri::AppHandle,
+    state: &AppState,
+) -> Result<tauri_plugin_updater::Updater, String> {
+    use tauri_plugin_updater::UpdaterExt;
+
+    let endpoint = lock(&state.config).update_endpoint.clone();
+    let builder = app.updater_builder();
+    match endpoint {
+        Some(endpoint) => {
+            let url = Url::parse(&endpoint).map_err(|error| format!("更新網址無效: {error}"))?;
+            builder
+                .endpoints(vec![url])
+                .map_err(|error| error.to_string())?
+                .build()
+                .map_err(|error| error.to_string())
+        }
+        None => builder.build().map_err(|error| error.to_string()),
+    }
+}
+
+#[derive(serde::Serialize)]
+struct UpdateInfoView {
+    version: String,
+    current_version: String,
+    notes: Option<String>,
+}
+
+#[tauri::command]
+async fn check_update(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<UpdateInfoView>, String> {
+    let updater = build_updater(&app, &state)?;
+    let update = updater.check().await.map_err(|error| error.to_string())?;
+    Ok(update.map(|update| UpdateInfoView {
+        version: update.version.clone(),
+        current_version: update.current_version.clone(),
+        notes: update.body.clone(),
+    }))
+}
+
+#[tauri::command]
+async fn install_update(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let updater = build_updater(&app, &state)?;
+    let Some(update) = updater.check().await.map_err(|error| error.to_string())? else {
+        return Err("已是最新版本".to_owned());
+    };
+    update
+        .download_and_install(|_chunk, _total| {}, || {})
+        .await
+        .map_err(|error| error.to_string())?;
+    app.restart()
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .setup(|app| {
+            let config = AppConfig::load(&javdl_config::config_path())
+                .unwrap_or_else(|error| {
+                    eprintln!("讀取設定失敗，使用預設值: {error}");
+                    AppConfig::default()
+                })
+                .normalized();
+            let client = HttpClient::new(ClientOptions {
+                proxy: config.proxy.clone(),
+                ..ClientOptions::default()
+            })
+            .map_err(|error| format!("建立 HTTP client 失敗: {error}"))?;
+            for (host, override_) in &config.cf_overrides {
+                if !override_.cookie.is_empty() {
+                    client.set_override(
+                        host,
+                        Some(javdl_http::CookieOverride {
+                            cookie: override_.cookie.clone(),
+                            user_agent: override_.user_agent.clone(),
+                        }),
+                    );
+                }
+            }
+            let jobs = JobManager::with_history(
+                client,
+                config.output_root.clone(),
+                Some(javdl_service::history::History::new(
+                    javdl_config::config_path().with_file_name("history.jsonl"),
+                )),
+            );
+            let watcher = javdl_service::watcher::Watcher::load(
+                javdl_config::config_path().with_file_name("watch.json"),
+                jobs.clone(),
+            )
+            .map_err(|error| format!("載入監控設定失敗: {error}"))?;
+            let watcher_loop = watcher.clone();
+            tauri::async_runtime::spawn(async move { watcher_loop.run().await });
+            let preview = tauri::async_runtime::block_on(javdl_preview::PreviewServer::start(
+                jobs.client().clone(),
+            ))
+            .map_err(|error| format!("啟動預覽伺服器失敗: {error}"))?;
+            app.manage(AppState {
+                jobs,
+                config: Mutex::new(config),
+                watcher,
+                preview,
+                bookmarks: javdl_service::bookmarks::Bookmarks::new(
+                    javdl_config::config_path().with_file_name("bookmarks.json"),
+                ),
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            enqueue_download,
+            list_jobs,
+            cancel_job,
+            get_settings,
+            fetch_subtitle,
+            list_history,
+            clear_history,
+            browse_page,
+            list_watch_targets,
+            add_watch_target,
+            remove_watch_target,
+            set_watch_enabled,
+            check_watch_now,
+            save_settings,
+            set_cf_override,
+            remove_cf_override,
+            preview_url,
+            video_metadata,
+            site_catalog,
+            site_tags,
+            open_login_window,
+            capture_login_cookies,
+            list_bookmarks,
+            add_bookmark,
+            remove_bookmark,
+            check_update,
+            install_update,
+            set_update_endpoint
+        ])
+        .run(tauri::generate_context!())
+        .expect("Tauri 應用程式啟動失敗");
+}

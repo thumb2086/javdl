@@ -1,0 +1,13 @@
+[package]
+name = "javdl-metadata"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "影片 metadata：演員、片商、標籤與發行日期"
+
+[dependencies]
+html-escape = "0.3"
+javdl-core = { path = "../javdl-core" }
+scraper = "0.29"
+url = "2"

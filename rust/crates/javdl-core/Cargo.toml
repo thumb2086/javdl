@@ -1,0 +1,13 @@
+[package]
+name = "javdl-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "共用領域邏輯：檔名、路徑與影片識別"
+
+[dependencies]
+fancy-regex = "0.16"
+html-escape = "0.2"
+percent-encoding = "2"
+url = "2"

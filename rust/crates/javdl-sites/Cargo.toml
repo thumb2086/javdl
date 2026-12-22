@@ -1,0 +1,18 @@
+[package]
+name = "javdl-sites"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "站點 adapter：影片頁解析與站點註冊"
+
+[dependencies]
+base64 = "0.23.1"
+fancy-regex = "0.16"
+html-escape = "0.3.1"
+javdl-core = { path = "../javdl-core" }
+javdl-http = { path = "../javdl-http" }
+percent-encoding = "2"
+scraper = "0.29.0"
+serde_json = "1.0.157"
+url = "2"

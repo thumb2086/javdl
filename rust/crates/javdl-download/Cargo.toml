@@ -1,0 +1,17 @@
+[package]
+name = "javdl-download"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "分段快取、續傳驗證、並發下載與媒體合併"
+
+[dependencies]
+futures = "0.3"
+javdl-hls = { path = "../javdl-hls" }
+javdl-http = { path = "../javdl-http" }
+tokio = { version = "1", features = ["time"] }
+url = "2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }

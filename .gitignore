@@ -30,3 +30,11 @@ client_id.txt
 .idea/
 .DS_Store
 
+
+# Rust（移植）
+/target/
+**/target/
+/target-*/
+node_modules/
+rust/javdl-desktop/dist/
+packaging/npm/native/

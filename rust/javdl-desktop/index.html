@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="zh-TW">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>JAV Downloader</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand-block">
+        <div class="brand">
+          <span class="logo">▶</span>
+          <h1>JAV Downloader</h1>
+        </div>
+        <p class="subtitle">DOWNLOADER / RUST</p>
+      </div>
+      <div class="topbar-right">
+        <select id="language" class="language-select">
+          <option value="zh">中文</option>
+          <option value="en">English</option>
+        </select>
+        <span class="badge">v0.1.0</span>
+      </div>
+    </header>
+
+    <nav class="tabs">
+      <button type="button" class="tab active" data-tab="browse">瀏覽</button>
+      <button type="button" class="tab" data-tab="download">下載</button>
+      <button type="button" class="tab" data-tab="subtitle">字幕</button>
+      <button type="button" class="tab" data-tab="watch">監控</button>
+      <button type="button" class="tab" data-tab="settings">設定</button>
+    </nav>
+
+    <main>
+      <!-- 瀏覽 -->
+      <section class="panel active" data-panel="browse">
+        <div class="toolbar">
+          <div class="site-pills">
+            <button type="button" class="chip active" data-site="JableTV">JableTV</button>
+            <button type="button" class="chip" data-site="MissAV">MissAV</button>
+            <button type="button" class="chip" data-site="SupJav">SupJav</button>
+            <button type="button" class="chip" data-site="Hanime1">Hanime1</button>
+            <button type="button" class="chip" data-site="Huangguo">Huangguo</button>
+            <button type="button" class="chip" data-site="HanimeTV">HanimeTV</button>
+            <button type="button" class="chip" data-site="TnaFlix">TnaFlix</button>
+            <button type="button" class="chip" data-site="91Porn">91Porn</button>
+            <button type="button" class="chip" data-site="JavDB">JavDB</button>
+          </div>
+          <select id="browse-section" class="section-select"></select>
+          <input
+            id="browse-query"
+            class="search"
+            type="search"
+            placeholder="搜尋關鍵字（女優、番號；可留空）"
+            autocomplete="off"
+          />
+          <button id="browse-button" type="button" class="primary">搜尋</button>
+        </div>
+        <div class="list-toolbar">
+          <span id="browse-message" class="muted"></span>
+        </div>
+        <div class="browse-layout">
+          <aside id="tag-sidebar" class="tag-sidebar"></aside>
+          <div id="browse-results" class="cards"></div>
+        </div>
+      </section>
+
+      <!-- 下載 -->
+      <section class="panel" data-panel="download">
+        <section class="card">
+          <h2>新增下載</h2>
+          <form id="download-form">
+            <label class="field">
+              <span>影片網址</span>
+              <input
+                id="url"
+                type="url"
+                required
+                placeholder="https://jable.tv/videos/... 或 m3u8"
+                autocomplete="off"
+              />
+            </label>
+            <div class="row">
+              <label class="field">
+                <span>畫質</span>
+                <select id="quality">
+                  <option value="highest">最高</option>
+                  <option value="1080">1080p</option>
+                  <option value="720">720p</option>
+                  <option value="480">480p</option>
+                  <option value="360">360p</option>
+                  <option value="lowest">最低</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>分段執行緒</span>
+                <input id="workers" type="number" min="1" max="16" value="4" />
+              </label>
+              <label class="field grow">
+                <span>檔名（選填）</span>
+                <input id="name" type="text" placeholder="預設用番號" autocomplete="off" />
+              </label>
+            </div>
+            <div class="actions">
+              <button type="submit" class="primary">加入下載</button>
+              <button id="preview-button" type="button" class="ghost">預覽</button>
+              <button id="metadata-button" type="button" class="ghost">資訊</button>
+              <span id="form-message" class="message"></span>
+            </div>
+            <div id="metadata-panel" class="metadata"></div>
+            <video id="preview-player" class="preview-player" controls playsinline></video>
+            <p class="hint">下載位置：<span id="output-root" class="muted">載入中…</span></p>
+          </form>
+        </section>
+
+        <section class="card">
+          <div class="list-header">
+            <h2>下載佇列</h2>
+            <span id="job-count" class="muted"></span>
+          </div>
+          <div id="filters" class="filters">
+            <button type="button" class="chip active" data-filter="all">全部</button>
+            <button type="button" class="chip" data-filter="active">進行中</button>
+            <button type="button" class="chip" data-filter="done">完成</button>
+            <button type="button" class="chip" data-filter="failed">失敗</button>
+          </div>
+          <div id="jobs" class="jobs">
+            <p class="empty">目前沒有工作。</p>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="list-header">
+            <h2>下載歷史</h2>
+            <button id="clear-history" type="button" class="ghost">清除</button>
+          </div>
+          <div id="history" class="jobs">
+            <p class="empty">還沒有紀錄。</p>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="list-header">
+            <h2>書籤</h2>
+            <span id="bookmark-count" class="muted"></span>
+          </div>
+          <div id="bookmarks" class="jobs">
+            <p class="empty">還沒有書籤。</p>
+          </div>
+        </section>
+      </section>
+
+      <!-- 字幕 -->
+      <section class="panel" data-panel="subtitle">
+        <section class="card">
+          <h2>字幕</h2>
+          <div class="row">
+            <label class="field grow">
+              <span>番號或標題</span>
+              <input id="subtitle-query" type="text" placeholder="例如 SONE-543" autocomplete="off" />
+            </label>
+            <label class="field">
+              <span>語言</span>
+              <select id="subtitle-language">
+                <option value="">全部</option>
+                <option value="zh">中文</option>
+                <option value="en">英文</option>
+                <option value="ja">日文</option>
+              </select>
+            </label>
+            <label class="field grow">
+              <span>檔名（選填）</span>
+              <input id="subtitle-name" type="text" placeholder="預設用番號" autocomplete="off" />
+            </label>
+          </div>
+          <div class="actions">
+            <button id="subtitle-button" type="button" class="primary">搜尋並下載字幕</button>
+            <span id="subtitle-message" class="message"></span>
+          </div>
+        </section>
+      </section>
+
+      <!-- 監控 -->
+      <section class="panel" data-panel="watch">
+        <section class="card">
+          <h2>監控</h2>
+          <div class="row">
+            <label class="field grow">
+              <span>列表頁網址</span>
+              <input id="watch-url" type="url" placeholder="https://jable.tv/latest-updates/" autocomplete="off" />
+            </label>
+            <label class="field">
+              <span>間隔（分鐘）</span>
+              <input id="watch-interval" type="number" min="5" value="60" />
+            </label>
+            <label class="field">
+              <span>畫質</span>
+              <select id="watch-quality">
+                <option value="highest">最高</option>
+                <option value="1080">1080p</option>
+                <option value="720">720p</option>
+                <option value="480">480p</option>
+                <option value="360">360p</option>
+                <option value="lowest">最低</option>
+              </select>
+            </label>
+          </div>
+          <div class="actions">
+            <button id="watch-add" type="button" class="primary">加入監控</button>
+            <button id="watch-check" type="button" class="ghost">立即檢查</button>
+            <span id="watch-message" class="message"></span>
+          </div>
+          <div id="watch-targets" class="jobs">
+            <p class="empty">還沒有監控目標。</p>
+          </div>
+        </section>
+      </section>
+
+      <!-- 設定 -->
+      <section class="panel" data-panel="settings">
+        <section class="card">
+          <h2>設定</h2>
+          <div class="row">
+            <label class="field grow">
+              <span>下載根目錄</span>
+              <input id="settings-output" type="text" />
+            </label>
+            <label class="field">
+              <span>預設執行緒</span>
+              <input id="settings-workers" type="number" min="1" max="16" />
+            </label>
+            <label class="field">
+              <span>預設畫質</span>
+              <select id="settings-quality">
+                <option value="highest">最高</option>
+                <option value="1080">1080p</option>
+                <option value="720">720p</option>
+                <option value="480">480p</option>
+                <option value="360">360p</option>
+                <option value="lowest">最低</option>
+              </select>
+            </label>
+            <label class="field grow">
+              <span>代理（選填）</span>
+              <input id="settings-proxy" type="text" placeholder="http://127.0.0.1:7890 或 socks5h://..." />
+            </label>
+          </div>
+          <div class="actions">
+            <button id="settings-save" type="button" class="primary">儲存</button>
+            <span id="settings-message" class="message"></span>
+          </div>
+          <p class="hint">代理與下載目錄變更在重新啟動後生效。</p>
+
+          <h3 class="subheading">Cloudflare clearance</h3>
+          <div class="row">
+            <label class="field">
+              <span>Host</span>
+              <input id="cf-host" type="text" placeholder="jable.tv" autocomplete="off" />
+            </label>
+            <label class="field grow">
+              <span>Cookie</span>
+              <input id="cf-cookie" type="text" placeholder="cf_clearance=..." autocomplete="off" />
+            </label>
+            <label class="field grow">
+              <span>User-Agent（選填）</span>
+              <input id="cf-ua" type="text" autocomplete="off" />
+            </label>
+          </div>
+          <div class="actions">
+            <button id="cf-add" type="button" class="ghost">新增／更新</button>
+            <button id="cf-open" type="button" class="ghost">開啟登入視窗</button>
+            <button id="cf-capture" type="button" class="ghost">擷取 Cookie</button>
+          </div>
+          <div id="cf-list" class="jobs">
+            <p class="empty">沒有 clearance 設定。</p>
+          </div>
+
+          <h3 class="subheading">更新</h3>
+          <div class="row">
+            <label class="field grow">
+              <span>更新檢查網址（GitHub Releases latest.json）</span>
+              <input id="update-endpoint" type="url" placeholder="https://github.com/<owner>/<repo>/releases/latest/download/latest.json" />
+            </label>
+          </div>
+          <div class="actions">
+            <button id="update-save-endpoint" type="button" class="ghost">儲存網址</button>
+            <button id="update-check" type="button" class="ghost">檢查更新</button>
+            <button id="update-install" type="button" class="primary" disabled>安裝並重新啟動</button>
+            <span id="update-message" class="message"></span>
+          </div>
+        </section>
+      </section>
+    </main>
+
+    <footer class="statusbar">
+      <span id="status-text">就緒</span>
+    </footer>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
