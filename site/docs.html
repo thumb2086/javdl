@@ -56,6 +56,8 @@
       <h2 class="section-title reveal">CLI</h2>
       <div class="prose reveal">
         <pre><code>javdl download &lt;網址&gt; --output downloads [--quality 1080] [--workers 4]
+javdl download --random --output downloads
+javdl batch --output downloads        # 讀 URLS／URL／URLS_FILE（Docker 預設）
 javdl browse &lt;列表頁網址&gt; [--page 2]
 javdl subtitle &lt;番號&gt; --output downloads --language zh
 javdl translate &lt;字幕檔&gt; --provider openai --target zh-TW
