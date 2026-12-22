@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>文件 — JAV Downloader</title>
+  <meta name="description" content="JAV Downloader 的 CLI、MCP 與桌面 App 使用說明。" />
+  <link rel="icon" type="image/png" href="assets/icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&family=Inter:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;1,6..72,400&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div class="ambient" aria-hidden="true"></div>
+
+  <nav class="nav">
+    <div class="container nav-inner">
+      <a class="logo" href="index.html">
+        <img src="assets/icon.png" alt="JAV Downloader icon" />
+        <span>JAV Downloader</span>
+      </a>
+      <div class="nav-links" id="navLinks">
+        <a href="index.html">首頁</a>
+        <a href="download.html">下載</a>
+        <a href="docs.html" class="active">文件</a>
+        <a href="faq.html">常見問題</a>
+        <a class="btn btn-primary btn-sm nav-cta" href="https://github.com/thumb2086/javdl/releases/latest">取得 App</a>
+      </div>
+      <button class="nav-toggle" aria-label="Toggle menu" aria-expanded="false">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/></svg>
+      </button>
+    </div>
+  </nav>
+
+  <header class="hero hero-compact">
+    <div class="container">
+      <h1 class="reveal">文件</h1>
+      <p class="hero-sub reveal">三種介面共用同一個下載核心：桌面 App、CLI 與 MCP。</p>
+    </div>
+  </header>
+
+  <section class="section">
+    <div class="container">
+      <h2 class="section-title reveal">桌面 App</h2>
+      <div class="prose reveal">
+        <ul>
+          <li><strong>瀏覽</strong>：選站點 → 分類或關鍵字 → 卡片可點擊查看資訊與預覽，或勾選後「下載選取」。</li>
+          <li><strong>下載</strong>：貼上影片頁或 m3u8 網址；可預覽、查看 metadata、加入佇列。工作會依全域上限排隊。</li>
+          <li><strong>字幕</strong>：輸入番號，從線上字幕庫下載 SRT。</li>
+          <li><strong>監控</strong>：定期掃描列表頁，新影片自動排入下載。</li>
+          <li><strong>設定</strong>：下載目錄、執行緒、畫質、代理、速度上限、Cloudflare clearance（含登入視窗擷取）、更新。</li>
+        </ul>
+      </div>
+
+      <h2 class="section-title reveal">CLI</h2>
+      <div class="prose reveal">
+        <pre><code>javdl download &lt;網址&gt; --output downloads [--quality 1080] [--workers 4]
+javdl browse &lt;列表頁網址&gt;
+javdl subtitle &lt;番號&gt; --output downloads --language zh
+javdl serve --port 8766 --output downloads
+javdl mcp                     # stdio
+javdl mcp --http --port 8765   # 本機 HTTP（bearer token）
+javdl mcp --attach http://127.0.0.1:8766 --token &lt;token&gt;</code></pre>
+      </div>
+
+      <h2 class="section-title reveal">MCP</h2>
+      <div class="prose reveal">
+        <p>工具：<code>enqueue_download</code>、<code>job_status</code>、<code>list_jobs</code>、<code>cancel_job</code>、
+          <code>fetch_subtitle</code>、<code>browse_listing</code>、<code>video_metadata</code>、<code>list_history</code>、
+          <code>check_update</code>、<code>install_update</code>。</p>
+        <p>OpenCode 設定範例：</p>
+        <pre><code>{
+  "mcp": {
+    "servers": {
+      "javdl": {
+        "type": "local",
+        "command": ["cmd", "/c", "npx", "-y", "@thumb2087/javdl", "mcp", "--output", "C:\\Users\\you\\Downloads\\javdl"]
+      }
+    }
+  }
+}</code></pre>
+      </div>
+
+      <h2 class="section-title reveal">設定檔</h2>
+      <div class="prose reveal">
+        <ul>
+          <li><code>%APPDATA%\javdl\config.json</code>：設定（含 service_token）</li>
+          <li><code>%APPDATA%\javdl\history.jsonl</code>：下載歷史</li>
+          <li><code>%APPDATA%\javdl\watch.json</code>：監控目標</li>
+          <li><code>%APPDATA%\javdl\bookmarks.json</code>：書籤</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <footer class="footer">
+    <div class="container">
+      <div class="footer-links-row">
+        <div class="footer-links">
+          <a href="docs.html">文件</a>
+          <a href="download.html">下載</a>
+          <a href="faq.html">常見問題</a>
+          <a href="https://github.com/thumb2086/javdl">GitHub</a>
+        </div>
+        <span class="copyright">© <span data-year>2026</span> JAV Downloader. All rights reserved.</span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="js/main.js"></script>
+</body>
+</html>

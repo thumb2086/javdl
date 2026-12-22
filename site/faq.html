@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>常見問題 — JAV Downloader</title>
+  <meta name="description" content="JAV Downloader 的常見問題：系統需求、更新、Cloudflare、字幕與 MCP。" />
+  <link rel="icon" type="image/png" href="assets/icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&family=Inter:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;1,6..72,400&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div class="ambient" aria-hidden="true"></div>
+
+  <nav class="nav">
+    <div class="container nav-inner">
+      <a class="logo" href="index.html">
+        <img src="assets/icon.png" alt="JAV Downloader icon" />
+        <span>JAV Downloader</span>
+      </a>
+      <div class="nav-links" id="navLinks">
+        <a href="index.html">首頁</a>
+        <a href="download.html">下載</a>
+        <a href="docs.html">文件</a>
+        <a href="faq.html" class="active">常見問題</a>
+        <a class="btn btn-primary btn-sm nav-cta" href="https://github.com/thumb2086/javdl/releases/latest">取得 App</a>
+      </div>
+      <button class="nav-toggle" aria-label="Toggle menu" aria-expanded="false">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/></svg>
+      </button>
+    </div>
+  </nav>
+
+  <header class="hero hero-compact">
+    <div class="container">
+      <h1 class="reveal">常見問題</h1>
+    </div>
+  </header>
+
+  <section class="section">
+    <div class="container prose">
+      <details class="reveal" open>
+        <summary>需要什麼系統？</summary>
+        <p>Windows 10 或 11（x64）。WebView2 在 Windows 11 已內建，Windows 10 通常也已安裝。</p>
+      </details>
+      <details class="reveal">
+        <summary>下載很慢或中斷怎麼辦？</summary>
+        <p>JAV Downloader 會保留已完成的分段，重新輸入同一個網址即可續傳；也可在設定調整執行緒數或速度上限。</p>
+      </details>
+      <details class="reveal">
+        <summary>某些站點顯示 HTTP 403？</summary>
+        <p>多半是 Cloudflare 阻擋。到「設定 → Cloudflare clearance」填 Host，按「開啟登入視窗」，在視窗裡通過驗證後按「擷取 Cookie」，App 會把 clearance 與對應的 User-Agent 一起套用。</p>
+      </details>
+      <details class="reveal">
+        <summary>字幕從哪裡來？</summary>
+        <p>從線上字幕庫（OpenSubtitles、Podnapisi、SubDL、SubtitleCat、YTS）搜尋下載；也可用 LLM 翻譯（OpenAI、Anthropic、Gemini、DeepSeek、Ollama）。本機語音辨識不在目前範圍。</p>
+      </details>
+      <details class="reveal">
+        <summary>更新會跳 UAC 嗎？</summary>
+        <p>用 NSIS 安裝版（每使用者安裝）時不會；App 內的更新是靜默安裝並自動重新啟動。MSI 是系統層安裝，才會需要管理員權限。</p>
+      </details>
+      <details class="reveal">
+        <summary>可以讓 AI agent 操作嗎？</summary>
+        <p>可以。執行 <code>javdl mcp</code> 或 <code>javdl mcp --http</code>，在 OpenCode 等 MCP client 設定即可使用下載、字幕、瀏覽與更新工具。</p>
+      </details>
+      <details class="reveal">
+        <summary>哪裡可以回報問題？</summary>
+        <p>到 <a href="https://github.com/thumb2086/javdl/issues">GitHub Issues</a>。</p>
+      </details>
+    </div>
+  </section>
+
+  <footer class="footer">
+    <div class="container">
+      <div class="footer-links-row">
+        <div class="footer-links">
+          <a href="docs.html">文件</a>
+          <a href="download.html">下載</a>
+          <a href="faq.html">常見問題</a>
+          <a href="https://github.com/thumb2086/javdl">GitHub</a>
+        </div>
+        <span class="copyright">© <span data-year>2026</span> JAV Downloader. All rights reserved.</span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="js/main.js"></script>
+</body>
+</html>

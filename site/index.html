@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>JAV Downloader — 瀏覽、下載、整理你的影片庫</title>
+  <meta name="description" content="JAV Downloader 是用 Rust 重寫的桌面 App：瀏覽支援的站點、背景下載、字幕搜尋與翻譯、MCP 介面，全部在一個地方。" />
+  <link rel="icon" type="image/png" href="assets/icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&family=Inter:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;1,6..72,400&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/styles.css" />
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "SoftwareApplication",
+      "name": "JAV Downloader",
+      "applicationCategory": "MultimediaApplication",
+      "operatingSystem": "Windows",
+      "description": "以 Rust 重寫的影片瀏覽、下載與字幕工具，內建 MCP 介面。",
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+    }
+  </script>
+</head>
+<body>
+  <div class="ambient" aria-hidden="true"></div>
+
+  <nav class="nav">
+    <div class="container nav-inner">
+      <a class="logo" href="index.html">
+        <img src="assets/icon.png" alt="JAV Downloader icon" />
+        <span>JAV Downloader</span>
+      </a>
+      <div class="nav-links" id="navLinks">
+        <a href="index.html">首頁</a>
+        <a href="download.html">下載</a>
+        <a href="docs.html">文件</a>
+        <a href="faq.html">常見問題</a>
+        <a class="btn btn-primary btn-sm nav-cta" href="https://github.com/thumb2086/javdl/releases/latest">取得 App</a>
+      </div>
+      <button class="nav-toggle" aria-label="Toggle menu" aria-expanded="false">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/></svg>
+      </button>
+    </div>
+  </nav>
+
+  <header class="hero">
+    <div class="container">
+      <span class="hero-badge reveal"><span class="dot"></span> 原生 Rust · 不需要帳號</span>
+      <h1 class="reveal">瀏覽、下載並整理你的 <span class="grad">影片庫</span>。</h1>
+      <p class="hero-sub reveal">
+        JAV Downloader 支援多個影片站點：背景下載與續傳、字幕搜尋與 LLM 翻譯、
+        串流預覽，還能透過 MCP 讓 AI agent 直接操作。
+      </p>
+      <div class="hero-cta reveal">
+        <a class="btn btn-primary" href="https://github.com/thumb2086/javdl/releases/latest">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+          免費下載
+        </a>
+        <a class="btn btn-ghost" href="docs.html">閱讀文件</a>
+      </div>
+      <div class="hero-platforms reveal">
+        <span class="chip">Windows 10 &amp; 11</span>
+        <span class="chip">v0.1.4</span>
+      </div>
+    </div>
+
+    <div class="mockup-wrap reveal">
+      <div class="mockup">
+        <div class="mockup-bar">
+          <span class="dot r"></span>
+          <span class="dot y"></span>
+          <span class="dot g"></span>
+          <span class="addr">JAV Downloader &mdash; 瀏覽</span>
+        </div>
+        <img src="assets/screenshots/browse.png" alt="JAV Downloader 瀏覽頁" class="app-shot" />
+      </div>
+    </div>
+  </header>
+
+  <section class="section">
+    <div class="container">
+      <h2 class="section-title reveal">為什麼是 Rust？</h2>
+      <p class="section-sub reveal">原本的 Python＋Tk 版本在大列表與多個並行下載時會卡；原生重寫解決了這些。</p>
+      <div class="grid">
+        <article class="card reveal">
+          <h3>沒有 GIL</h3>
+          <p>下載、解密、合併全部跑在 tokio 上，UI 永遠不會被下載卡住。</p>
+        </article>
+        <article class="card reveal">
+          <h3>啟動快</h3>
+          <p>原生執行檔，沒有 Python 直譯器與 PyInstaller 解壓；暖啟動約 10 ms。</p>
+        </article>
+        <article class="card reveal">
+          <h3>續傳與限流</h3>
+          <p>分段快取、失敗重試、全域併發上限與速度限制，中斷後可接續。</p>
+        </article>
+        <article class="card reveal">
+          <h3>MCP 原生</h3>
+          <p>內建 MCP server（stdio／本機 HTTP），agent 可以直接排入下載、查狀態、抓字幕。</p>
+        </article>
+        <article class="card reveal">
+          <h3>自動更新</h3>
+          <p>簽章驗證的更新流程，每使用者安裝，更新時不需要 UAC。</p>
+        </article>
+        <article class="card reveal">
+          <h3>跨程序同步</h3>
+          <p>GUI、CLI 與 MCP 共用同一個本機下載服務，佇列狀態一致。</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <footer class="footer">
+    <div class="container">
+      <div class="footer-links-row">
+        <div class="footer-links">
+          <a href="docs.html">文件</a>
+          <a href="download.html">下載</a>
+          <a href="faq.html">常見問題</a>
+          <a href="https://github.com/thumb2086/javdl">GitHub</a>
+        </div>
+        <span class="copyright">© <span data-year>2026</span> JAV Downloader. All rights reserved.</span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="js/main.js"></script>
+</body>
+</html>
