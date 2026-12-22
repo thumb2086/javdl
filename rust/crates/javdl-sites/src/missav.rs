@@ -512,6 +512,10 @@ impl SiteAdapter for MissAv {
         Site::MissAv
     }
 
+    fn mirror_hosts(&self) -> &'static [&'static str] {
+        HOSTS
+    }
+
     fn matches(&self, url: &Url) -> bool {
         video_slug(url).is_some()
     }

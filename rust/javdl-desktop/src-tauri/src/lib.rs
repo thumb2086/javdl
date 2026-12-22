@@ -18,6 +18,7 @@ struct AppState {
     watcher: javdl_service::watcher::Watcher,
     preview: javdl_preview::PreviewServer,
     bookmarks: javdl_service::bookmarks::Bookmarks,
+    view_history: javdl_service::view_history::ViewHistory,
 }
 
 fn lock(config: &Mutex<AppConfig>) -> std::sync::MutexGuard<'_, AppConfig> {
@@ -270,6 +271,19 @@ fn list_history(state: State<'_, AppState>) -> Vec<javdl_service::history::Histo
 }
 
 #[tauri::command]
+fn list_view_history(state: State<'_, AppState>) -> Vec<javdl_service::view_history::ViewEntry> {
+    state.view_history.list(100)
+}
+
+#[tauri::command]
+fn clear_view_history(state: State<'_, AppState>) -> Result<(), String> {
+    state
+        .view_history
+        .clear()
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 #[allow(clippy::too_many_arguments)]
 async fn translate_subtitle(
     state: State<'_, AppState>,
@@ -498,6 +512,10 @@ async fn preview_url(state: State<'_, AppState>, url: String) -> Result<PreviewV
         .preview
         .register(headers)
         .map_err(|error| error.to_string())?;
+    // 記錄觀看歷史（失敗不影響預覽）。
+    let _ = state
+        .view_history
+        .record(parsed.as_str(), Some(&resolved.title));
     Ok(PreviewView {
         url: state.preview.proxy_url(&token, &target),
         kind: kind.to_owned(),
@@ -870,6 +888,9 @@ pub fn run() {
                 bookmarks: javdl_service::bookmarks::Bookmarks::new(
                     javdl_config::config_path().with_file_name("bookmarks.json"),
                 ),
+                view_history: javdl_service::view_history::ViewHistory::new(
+                    javdl_config::config_path().with_file_name("view-history.jsonl"),
+                ),
             });
 
             // 系統匣：關閉視窗後仍可在背景下載，從匣圖示重新開啟或結束。
@@ -937,6 +958,8 @@ pub fn run() {
             read_subtitle_file,
             list_history,
             clear_history,
+            list_view_history,
+            clear_view_history,
             browse_page,
             list_watch_targets,
             add_watch_target,

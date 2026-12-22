@@ -657,6 +657,10 @@ impl SiteAdapter for Hanime1 {
         Site::Hanime1
     }
 
+    fn mirror_hosts(&self) -> &'static [&'static str] {
+        HOSTS
+    }
+
     fn matches(&self, url: &Url) -> bool {
         video_id(url).is_some()
     }

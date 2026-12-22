@@ -139,6 +139,11 @@ pub trait SiteAdapter: Send + Sync {
         None
     }
 
+    /// 本站的鏡像主機（被 Cloudflare 或其他原因阻擋時輪替用）。
+    fn mirror_hosts(&self) -> &'static [&'static str] {
+        &[]
+    }
+
     /// 列表頁第 `page` 頁的網址（對照原版各站點的 `page_url`）。
     ///
     /// 預設加上（或取代）`page` 查詢參數；站點規則不同時各自覆寫。
@@ -242,6 +247,32 @@ pub fn listing_page_url(url: &Url, page: u32) -> Url {
     }
 }
 
+/// 同一網址在該站所有鏡像主機的版本（原主機優先；對照原版 `fetch_with_mirrors`）。
+pub fn mirror_urls(url: &Url) -> Vec<Url> {
+    let adapters = default_adapters();
+    let adapter = adapter_for(&adapters, url).or_else(|| adapter_for_listing(&adapters, url));
+    let Some(adapter) = adapter else {
+        return vec![url.clone()];
+    };
+    let mut urls = vec![url.clone()];
+    for host in adapter.mirror_hosts() {
+        let host = host.strip_prefix("www.").unwrap_or(host);
+        let current = url
+            .host_str()
+            .unwrap_or("")
+            .strip_prefix("www.")
+            .unwrap_or(url.host_str().unwrap_or(""));
+        if host == current {
+            continue;
+        }
+        let mut candidate = url.clone();
+        if candidate.set_host(Some(host)).is_ok() && !urls.contains(&candidate) {
+            urls.push(candidate);
+        }
+    }
+    urls
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -291,6 +322,17 @@ mod tests {
             listing_page_url(&url("https://jable.tv/search/abc/?q=x"), 2).as_str(),
             "https://jable.tv/search/abc/?q=x&from=2"
         );
+    }
+
+    #[test]
+    fn mirror_urls_prefers_original_host() {
+        let original = url("https://missav.ai/ssis-413");
+        let urls = mirror_urls(&original);
+        assert_eq!(urls[0], original);
+        assert!(urls.iter().any(|url| url.host_str() == Some("missav.ws")));
+        // 未知站點只有原網址。
+        let unknown = url("https://example.com/a");
+        assert_eq!(mirror_urls(&unknown), vec![unknown]);
     }
 
     #[test]

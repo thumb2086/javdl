@@ -66,6 +66,10 @@ impl SiteAdapter for JableTv {
         Site::JableTv
     }
 
+    fn mirror_hosts(&self) -> &'static [&'static str] {
+        HOSTS
+    }
+
     fn matches(&self, url: &Url) -> bool {
         // FetchJAV 接受 www 前綴；UAV 較嚴格。此處依 FetchJAV 行為。
         let host = url.host_str().unwrap_or("");

@@ -648,6 +648,74 @@ clearHistoryButton.addEventListener("click", async () => {
 void refreshHistory();
 window.setInterval(() => void refreshHistory(), 5000);
 
+// ── 觀看歷史 ────────────────────────────────────────────────
+
+interface ViewEntry {
+  url: string;
+  title: string | null;
+  viewed_at: number;
+}
+
+const viewHistoryContainer = document.querySelector<HTMLElement>("#view-history")!;
+const clearViewHistoryButton = document.querySelector<HTMLButtonElement>("#clear-view-history")!;
+
+function renderViewEntry(entry: ViewEntry): HTMLElement {
+  const card = document.createElement("article");
+  card.className = "job";
+  const head = document.createElement("div");
+  head.className = "job-head";
+  const title = document.createElement("div");
+  title.className = "job-title";
+  const name = document.createElement("strong");
+  name.textContent = entry.title ?? entry.url;
+  const when = document.createElement("span");
+  when.className = "state";
+  when.textContent = new Date(entry.viewed_at * 1000).toLocaleString();
+  title.append(name, when);
+  const open = document.createElement("button");
+  open.type = "button";
+  open.className = "ghost";
+  open.textContent = "帶入";
+  open.addEventListener("click", () => {
+    urlInput.value = entry.url;
+    switchTab("download");
+  });
+  head.append(title, open);
+  const url = document.createElement("p");
+  url.className = "url";
+  url.textContent = entry.url;
+  card.append(head, url);
+  return card;
+}
+
+async function refreshViewHistory(): Promise<void> {
+  try {
+    const items = await invoke<ViewEntry[]>("list_view_history");
+    if (items.length === 0) {
+      const empty = document.createElement("p");
+      empty.className = "empty";
+      empty.textContent = "還沒有觀看紀錄。";
+      viewHistoryContainer.replaceChildren(empty);
+      return;
+    }
+    viewHistoryContainer.replaceChildren(...items.map(renderViewEntry));
+  } catch (error) {
+    viewHistoryContainer.textContent = String(error);
+  }
+}
+
+clearViewHistoryButton.addEventListener("click", async () => {
+  try {
+    await invoke("clear_view_history");
+    await refreshViewHistory();
+  } catch (error) {
+    viewHistoryContainer.textContent = String(error);
+  }
+});
+
+void refreshViewHistory();
+window.setInterval(() => void refreshViewHistory(), 5000);
+
 // ── 瀏覽列表 ──────────────────────────────────────────────────
 
 interface ListingItem {

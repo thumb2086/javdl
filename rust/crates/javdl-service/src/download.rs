@@ -306,12 +306,9 @@ pub async fn resolve_source(client: &HttpClient, url: &Url) -> Result<ResolvedSo
     let adapters = javdl_sites::default_adapters();
     match adapter_for(&adapters, url) {
         Some(adapter) => {
-            let page = client.get_bytes(url, None).await.map_err(|error| match error {
-                javdl_http::HttpError::Status(403) => anyhow!(
-                    "取得影片頁失敗: {url}（HTTP 403，可能是 Cloudflare；請在桌面 App 的設定擷取 cf_clearance）"
-                ),
-                other => anyhow!("取得影片頁失敗: {url}: {other}"),
-            })?;
+            let page = crate::fetch::fetch_with_mirrors(client, url, &[])
+                .await
+                .map_err(|error| anyhow!("{error:#}"))?;
             let html = String::from_utf8_lossy(&page.bytes);
             let parsed = adapter.parse_video_page(&page.final_url, &html)?;
             let sources = adapter.resolve_sources(client, &parsed, &html).await?;

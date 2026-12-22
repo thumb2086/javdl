@@ -657,6 +657,10 @@ impl SiteAdapter for Porn91 {
         Site::Porn91
     }
 
+    fn mirror_hosts(&self) -> &'static [&'static str] {
+        HOSTS
+    }
+
     fn matches(&self, url: &Url) -> bool {
         video_id(url).is_some()
     }

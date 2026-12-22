@@ -102,6 +102,16 @@ pub fn parse_proxy_server(value: &str) -> Option<String> {
         .or_else(|| socks.map(|address| format!("socks5h://{address}")))
 }
 
+/// 是否為 Cloudflare 的攔截頁：HTTP 200，但內容是 challenge 而不是真正的頁面。
+pub fn is_cf_interstitial(bytes: &[u8]) -> bool {
+    let head = &bytes[..bytes.len().min(8192)];
+    let text = String::from_utf8_lossy(head).to_ascii_lowercase();
+    text.contains("just a moment")
+        || text.contains("cf_chl")
+        || text.contains("challenge-platform")
+        || text.contains("_cf_chl_opt")
+}
+
 /// 由名稱取得瀏覽器指紋 profile（診斷用；未知名稱回 `None`）。
 pub fn profile_from_name(name: &str) -> Option<Profile> {
     Some(match name.trim().to_ascii_lowercase().as_str() {
@@ -586,5 +596,15 @@ mod tests {
             Some("socks5h://127.0.0.1:1080")
         );
         assert_eq!(parse_proxy_server("  "), None);
+    }
+
+    #[test]
+    fn detects_cloudflare_challenge_pages() {
+        assert!(is_cf_interstitial(
+            b"<html><head><title>Just a moment...</title></head><body><script>window._cf_chl_opt={}</script></body></html>"
+        ));
+        assert!(!is_cf_interstitial(
+            b"<html><body>normal page</body></html>"
+        ));
     }
 }

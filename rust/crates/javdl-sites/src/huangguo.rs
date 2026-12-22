@@ -948,6 +948,10 @@ impl SiteAdapter for Huangguo {
         Site::Huangguo
     }
 
+    fn mirror_hosts(&self) -> &'static [&'static str] {
+        HOSTS
+    }
+
     fn matches(&self, url: &Url) -> bool {
         url.as_str().chars().count() <= MAX_URL_CHARS && video_id_from_url(url).is_some()
     }

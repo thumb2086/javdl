@@ -289,6 +289,10 @@ impl SiteAdapter for JavDb {
         Site::JavDb
     }
 
+    fn mirror_hosts(&self) -> &'static [&'static str] {
+        HOSTS
+    }
+
     fn matches(&self, url: &Url) -> bool {
         video_id(url).is_some()
     }

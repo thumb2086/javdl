@@ -35,15 +35,9 @@ pub async fn browse(client: &HttpClient, url: &Url) -> Result<BrowseResult> {
         let _ = client.get_bytes(&root, None).await;
     }
 
-    let page = client
-        .get_bytes(url, None)
+    let page = crate::fetch::fetch_with_mirrors(client, url, &[])
         .await
-        .map_err(|error| match error {
-            javdl_http::HttpError::Status(403) => anyhow!(
-                "取得列表頁失敗: {url}（HTTP 403，可能是 Cloudflare；請在設定填入 cf_clearance）"
-            ),
-            other => anyhow!("取得列表頁失敗: {url}: {other}"),
-        })?;
+        .map_err(|error| anyhow!("{error:#}"))?;
     let html = String::from_utf8_lossy(&page.bytes);
     let items = adapter
         .parse_listing(&page.final_url, &html)
