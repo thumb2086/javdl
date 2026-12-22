@@ -56,8 +56,9 @@
       <h2 class="section-title reveal">CLI</h2>
       <div class="prose reveal">
         <pre><code>javdl download &lt;網址&gt; --output downloads [--quality 1080] [--workers 4]
-javdl browse &lt;列表頁網址&gt;
+javdl browse &lt;列表頁網址&gt; [--page 2]
 javdl subtitle &lt;番號&gt; --output downloads --language zh
+javdl translate &lt;字幕檔&gt; --provider openai --target zh-TW
 javdl serve --port 8766 --output downloads
 javdl mcp                     # stdio
 javdl mcp --http --port 8765   # 本機 HTTP（bearer token）
@@ -67,8 +68,8 @@ javdl mcp --attach http://127.0.0.1:8766 --token &lt;token&gt;</code></pre>
       <h2 class="section-title reveal">MCP</h2>
       <div class="prose reveal">
         <p>工具：<code>enqueue_download</code>、<code>job_status</code>、<code>list_jobs</code>、<code>cancel_job</code>、
-          <code>fetch_subtitle</code>、<code>browse_listing</code>、<code>video_metadata</code>、<code>list_history</code>、
-          <code>check_update</code>、<code>install_update</code>。</p>
+          <code>fetch_subtitle</code>、<code>translate_subtitle</code>、<code>browse_listing</code>、
+          <code>video_metadata</code>、<code>list_history</code>、<code>check_update</code>、<code>install_update</code>。</p>
         <p>OpenCode 設定範例：</p>
         <pre><code>{
   "mcp": {
@@ -80,6 +81,37 @@ javdl mcp --attach http://127.0.0.1:8766 --token &lt;token&gt;</code></pre>
     }
   }
 }</code></pre>
+      </div>
+
+      <h2 class="section-title reveal">給 AI agent 的 Skill 與提示詞</h2>
+      <div class="prose reveal">
+        <p>
+          Skill 檔：<a href="https://github.com/thumb2086/javdl/blob/main/skills/javdl/SKILL.md">skills/javdl/SKILL.md</a>
+          · 提示詞：<a href="https://github.com/thumb2086/javdl/blob/main/skills/PROMPTS.md">skills/PROMPTS.md</a>
+        </p>
+        <p>把 Skill 放進 agent 的 skills 目錄（例如 OpenCode 的 <code>~/.config/opencode/skills/javdl/SKILL.md</code>），
+          或直接把下面這段提示詞貼給 agent：</p>
+        <div class="copy-block">
+          <button type="button" class="btn btn-ghost btn-sm" data-copy="install-prompt">複製</button>
+<pre id="install-prompt"><code>請幫我安裝並設定 JAV Downloader（javdl）。
+
+1. 先確認 CLI 可用：
+   npx -y @thumb2087/javdl --version
+   應該顯示 javdl 0.1.x；失敗就回報錯誤內容，不要自行安裝其他東西。
+
+2. 在 OpenCode 的設定檔（~/.config/opencode/opencode.json）加入 MCP server：
+   "javdl": {
+     "type": "local",
+     "command": ["cmd", "/c", "npx", "-y", "@thumb2087/javdl", "mcp", "--output", "&lt;我的下載資料夾&gt;"]
+   }
+   下載資料夾請先問我，或預設用 C:\Users\me\Downloads\javdl。
+   修改前先備份設定檔，並保持 JSON 合法。
+
+3. 重新載入後呼叫 list_jobs 確認 MCP 連線正常。
+
+4. 之後我貼影片網址時，你用 enqueue_download 排入下載，
+   再用 job_status 追蹤，完成後告訴我檔案位置。</code></pre>
+        </div>
       </div>
 
       <h2 class="section-title reveal">設定檔</h2>

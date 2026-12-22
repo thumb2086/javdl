@@ -110,7 +110,32 @@
       });
   }
 
-  /* Request form → GitHub issue */
+  /* Copy buttons */
+document.addEventListener("click", function (event) {
+  var button = event.target.closest("[data-copy]");
+  if (!button) return;
+  var target = document.getElementById(button.getAttribute("data-copy"));
+  if (!target) return;
+  var text = target.textContent || "";
+  var done = function () {
+    var original = button.textContent;
+    button.textContent = "已複製";
+    setTimeout(function () { button.textContent = original; }, 1500);
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done, function () {});
+  } else {
+    var range = document.createRange();
+    range.selectNodeContents(target);
+    var selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    document.execCommand("copy");
+    done();
+  }
+});
+
+/* Request form → GitHub issue */
   var reqForm = document.getElementById("requestForm");
   if (reqForm) {
     var GITHUB_REPO = "thumb2086/javdl";
