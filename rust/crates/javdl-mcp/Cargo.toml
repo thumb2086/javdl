@@ -1,0 +1,27 @@
+[package]
+name = "javdl-mcp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "MCP 介面層：工具與 stdio server"
+
+[dependencies]
+anyhow = "1"
+axum = "0.8"
+base64 = "0.23"
+getrandom = "0.4"
+javdl-core = { path = "../javdl-core" }
+javdl-hls = { path = "../javdl-hls" }
+javdl-http = { path = "../javdl-http" }
+javdl-metadata = { path = "../javdl-metadata" }
+javdl-service = { path = "../javdl-service" }
+javdl-subtitle = { path = "../javdl-subtitle" }
+minisign-verify = "0.3"
+rmcp = { version = "3.16", features = ["transport-io", "transport-streamable-http-server"] }
+semver = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "macros", "net", "signal"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+url = "2"

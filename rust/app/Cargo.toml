@@ -1,0 +1,25 @@
+[package]
+name = "javdl-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Rust JAV Downloader 應用程式"
+
+[[bin]]
+name = "javdl"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+javdl-core = { path = "../crates/javdl-core" }
+javdl-config = { path = "../crates/javdl-config" }
+javdl-download = { path = "../crates/javdl-download" }
+javdl-hls = { path = "../crates/javdl-hls" }
+javdl-http = { path = "../crates/javdl-http" }
+javdl-mcp = { path = "../crates/javdl-mcp" }
+javdl-service = { path = "../crates/javdl-service" }
+javdl-subtitle = { path = "../crates/javdl-subtitle" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "net"] }
+url = "2"

@@ -1,0 +1,18 @@
+[package]
+name = "javdl-preview"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "本機 HLS 串流預覽代理"
+
+[dependencies]
+axum = "0.8"
+getrandom = "0.4"
+javdl-http = { path = "../javdl-http" }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["net", "rt"] }
+url = "2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }

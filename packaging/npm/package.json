@@ -1,0 +1,24 @@
+{
+  "name": "@thumb2087/javdl",
+  "version": "0.1.2",
+  "description": "Rust JAV Downloader CLI（npm 啟動器）",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/thumb2086/javdl"
+  },
+  "type": "module",
+  "bin": {
+    "javdl": "bin/javdl.js"
+  },
+  "files": [
+    "bin/",
+    "native/"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

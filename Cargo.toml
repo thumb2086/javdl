@@ -1,0 +1,17 @@
+[workspace]
+resolver = "2"
+members = ["rust/crates/*", "rust/app", "rust/javdl-desktop/src-tauri"]
+
+[workspace.package]
+version = "0.1.5"
+edition = "2024"
+rust-version = "1.98"
+license = "Apache-2.0"
+
+# Release 設定必須放在 workspace 根，套件層級的 profile 會被忽略。
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true

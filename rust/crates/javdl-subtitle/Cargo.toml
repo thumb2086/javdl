@@ -1,0 +1,19 @@
+[package]
+name = "javdl-subtitle"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "字幕：領域模型、線上字幕庫、LLM 翻譯與流程"
+
+[dependencies]
+base64 = "0.23"
+fancy-regex = "0.16"
+javdl-http = { path = "../javdl-http" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt"] }
+url = "2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }

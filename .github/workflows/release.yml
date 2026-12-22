@@ -1,0 +1,52 @@
+name: Release
+
+# Tag 觸發：v0.1.0 等。tauri.conf.json 的 version 必須與 tag 一致。
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Windows 安裝包
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: rust/javdl-desktop/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+
+      - name: 安裝 NASM（BoringSSL 建置需要）
+        run: choco install nasm -y --no-progress
+
+      - name: 安裝前端依賴
+        working-directory: rust/javdl-desktop
+        run: npm ci
+
+      # 目前尚未啟用 updater 簽章；啟用後再加 TAURI_SIGNING_PRIVATE_KEY。
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: rust/javdl-desktop
+          tagName: ${{ github.ref_name }}
+          releaseName: "JAV Downloader ${{ github.ref_name }}"
+          releaseBody: "Windows 安裝包（NSIS／MSI）。"
+          releaseDraft: false
+          prerelease: false
+          includeUpdaterJson: true

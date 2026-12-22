@@ -1,0 +1,24 @@
+[package]
+name = "javdl-service"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "共用服務層：下載流程與工作管理"
+
+[dependencies]
+anyhow = "1"
+axum = "0.8"
+getrandom = "0.4"
+javdl-core = { path = "../javdl-core" }
+javdl-download = { path = "../javdl-download" }
+javdl-hls = { path = "../javdl-hls" }
+javdl-http = { path = "../javdl-http" }
+javdl-sites = { path = "../javdl-sites" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "sync", "time"] }
+url = "2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }
