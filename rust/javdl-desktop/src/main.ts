@@ -465,7 +465,6 @@ function applySettings(settings: SettingsView): void {
     translateModel.value = settings.subtitle_model;
   }
   settingsSpeed.value = String(settings.speed_limit_kbps);
-  updateEndpoint.value = settings.update_endpoint ?? "";
   renderCfOverrides(settings.cf_overrides);
 }
 
@@ -881,15 +880,21 @@ let currentBaseUrl: string | null = null;
 let currentPage = 1;
 let hasNextPage = false;
 
-const pagePrev = document.querySelector<HTMLButtonElement>("#page-prev")!;
-const pageNext = document.querySelector<HTMLButtonElement>("#page-next")!;
-const pageLabel = document.querySelector<HTMLElement>("#page-label")!;
+const pagePrevButtons = document.querySelectorAll<HTMLButtonElement>(".page-prev");
+const pageNextButtons = document.querySelectorAll<HTMLButtonElement>(".page-next");
+const pageLabels = document.querySelectorAll<HTMLElement>(".page-label");
 
-/// 更新分頁列：頁碼、上一頁／下一頁是否可用。
+/// 更新分頁列（上下兩組一起）：頁碼、上一頁／下一頁是否可用。
 function updatePager(): void {
-  pageLabel.textContent = `第 ${currentPage} 頁`;
-  pagePrev.disabled = currentPage <= 1;
-  pageNext.disabled = !hasNextPage;
+  pageLabels.forEach((label) => {
+    label.textContent = `第 ${currentPage} 頁`;
+  });
+  pagePrevButtons.forEach((button) => {
+    button.disabled = currentPage <= 1;
+  });
+  pageNextButtons.forEach((button) => {
+    button.disabled = !hasNextPage;
+  });
 }
 
 async function browseAt(url: string, page = 1): Promise<void> {
@@ -913,6 +918,7 @@ async function browseAt(url: string, page = 1): Promise<void> {
     updatePager();
     browseMessage.textContent = `找到 ${items.length} 部影片`;
     browseResults.replaceChildren(...items.map((item) => renderListingItem(item)));
+    layoutCards(browseResults, items.length);
   } catch (error) {
     if (seq === browseSeq) {
       browseMessage.textContent = String(error);
@@ -924,16 +930,40 @@ async function browseAt(url: string, page = 1): Promise<void> {
   }
 }
 
-pagePrev.addEventListener("click", () => {
-  if (currentBaseUrl && currentPage > 1) {
-    void browseAt(currentBaseUrl, currentPage - 1);
+pagePrevButtons.forEach((button) =>
+  button.addEventListener("click", () => {
+    if (currentBaseUrl && currentPage > 1) {
+      void browseAt(currentBaseUrl, currentPage - 1);
+    }
+  }),
+);
+pageNextButtons.forEach((button) =>
+  button.addEventListener("click", () => {
+    if (currentBaseUrl && hasNextPage) {
+      void browseAt(currentBaseUrl, currentPage + 1);
+    }
+  }),
+);
+
+/// 自動排版：欄數依視窗寬度決定，但優先選能整除卡片數的欄數，避免最後一排留空。
+function layoutCards(container: HTMLElement, count: number): void {
+  const gap = 16;
+  const minWidth = 230;
+  const width = container.clientWidth || 1200;
+  const maxColumns = Math.max(1, Math.floor((width + gap) / (minWidth + gap)));
+  let columns = maxColumns;
+  if (count > 0) {
+    for (let candidate = maxColumns; candidate >= 2; candidate -= 1) {
+      if (count % candidate === 0) {
+        columns = candidate;
+        break;
+      }
+    }
   }
-});
-pageNext.addEventListener("click", () => {
-  if (currentBaseUrl && hasNextPage) {
-    void browseAt(currentBaseUrl, currentPage + 1);
-  }
-});
+  container.style.gridTemplateColumns = `repeat(${columns}, minmax(0, 1fr))`;
+}
+
+window.addEventListener("resize", () => layoutCards(browseResults, currentItems.length));
 
 async function browse(): Promise<void> {
   const query = browseUrl.value.trim();
@@ -993,6 +1023,7 @@ async function browseAll(query: string): Promise<void> {
         group.items.map((item) => renderListingItem(item, group.site)),
       ),
     );
+    layoutCards(browseResults, currentItems.length);
   } catch (error) {
     if (seq === browseSeq) {
       browseMessage.textContent = String(error);
@@ -1153,6 +1184,10 @@ function switchTab(name: string): void {
   }
   for (const panel of panels) {
     panel.classList.toggle("active", panel.dataset.panel === name);
+  }
+  // 離開下載頁就暫停預覽播放（querySelector 避免初始化順序問題）。
+  if (name !== "download") {
+    document.querySelector<HTMLVideoElement>("#preview-player")?.pause();
   }
 }
 
@@ -1527,24 +1562,9 @@ bookmarksImportFile.addEventListener("change", async () => {
 
 // ── 自動更新 ─────────────────────────────────────────────────
 
-const updateEndpoint = document.querySelector<HTMLInputElement>("#update-endpoint")!;
-const updateSaveEndpoint = document.querySelector<HTMLButtonElement>("#update-save-endpoint")!;
 const updateCheck = document.querySelector<HTMLButtonElement>("#update-check")!;
 const updateInstall = document.querySelector<HTMLButtonElement>("#update-install")!;
 const updateMessage = document.querySelector<HTMLElement>("#update-message")!;
-
-updateSaveEndpoint.addEventListener("click", async () => {
-  try {
-    applySettings(
-      await invoke<SettingsView>("set_update_endpoint", {
-        endpoint: updateEndpoint.value,
-      }),
-    );
-    updateMessage.textContent = "已儲存";
-  } catch (error) {
-    updateMessage.textContent = String(error);
-  }
-});
 
 updateCheck.addEventListener("click", async () => {
   updateMessage.textContent = "檢查中…";

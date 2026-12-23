@@ -73,14 +73,19 @@
             <button id="download-selected" type="button" class="primary" disabled>下載選取（0）</button>
           </div>
         </div>
+        <div class="pager pager-top">
+          <button type="button" class="ghost page-prev" disabled>上一頁</button>
+          <span class="muted page-label">第 1 頁</span>
+          <button type="button" class="ghost page-next" disabled>下一頁</button>
+        </div>
         <div class="browse-layout">
           <aside id="tag-sidebar" class="tag-sidebar"></aside>
           <div id="browse-results" class="cards"></div>
         </div>
-        <div class="pager">
-          <button id="page-prev" type="button" class="ghost" disabled>上一頁</button>
-          <span id="page-label" class="muted">第 1 頁</span>
-          <button id="page-next" type="button" class="ghost" disabled>下一頁</button>
+        <div class="pager pager-bottom">
+          <button type="button" class="ghost page-prev" disabled>上一頁</button>
+          <span class="muted page-label">第 1 頁</span>
+          <button type="button" class="ghost page-next" disabled>下一頁</button>
         </div>
       </section>
 
@@ -445,14 +450,7 @@
           </div>
 
           <h3 class="subheading">更新</h3>
-          <div class="row">
-            <label class="field grow">
-              <span>更新檢查網址（GitHub Releases latest.json）</span>
-              <input id="update-endpoint" type="url" placeholder="https://github.com/<owner>/<repo>/releases/latest/download/latest.json" />
-            </label>
-          </div>
           <div class="actions">
-            <button id="update-save-endpoint" type="button" class="ghost">儲存網址</button>
             <button id="update-check" type="button" class="ghost">檢查更新</button>
             <button id="update-install" type="button" class="primary" disabled>安裝並重新啟動</button>
             <span id="update-message" class="message"></span>
