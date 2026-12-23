@@ -15,3 +15,10 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+
+# 開發建置只保留行號資訊：target\debug 曾累積到 100 GB 以上。
+[profile.dev]
+debug = 1
+
+[profile.test]
+debug = 1
